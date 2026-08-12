@@ -34,6 +34,10 @@ test('plugin, package, and marketplace stay aligned and local', () => {
   assert.equal(pkg.homepage, 'https://github.com/iammedved/testbytest#readme');
   assert.equal(source.source, 'local');
   assert.equal(source.path, './');
+  assert.ok(
+    existsSync(resolve(root, String(source.path), '.codex-plugin/plugin.json')),
+    'marketplace source must resolve from the repository root to the plugin manifest',
+  );
   assert.equal((entry.policy as Record<string, unknown>).installation, 'AVAILABLE');
   assert.equal((entry.policy as Record<string, unknown>).authentication, 'ON_INSTALL');
   assert.match(String(entry.category), /Developer Tools|Productivity/);
@@ -46,7 +50,8 @@ test('bundled MCP launches the package CLI locally without npx or network', () =
   assert.ok(server);
   assert.equal(server.command, 'node');
   assert.deepEqual(server.args, ['./dist/cli.js', 'mcp']);
-  assert.ok(Number(server.timeout) > 0 && Number(server.timeout) <= 30_000);
+  assert.equal(server.tool_timeout_sec, 30);
+  assert.ok(!('timeout' in server), 'legacy MCP timeout field must not be used');
   assert.doesNotMatch(JSON.stringify(server), /\bnpx\b|https?:\/\//i);
 });
 
