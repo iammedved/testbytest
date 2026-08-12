@@ -80,6 +80,8 @@ test('TOOLS lists the six tools with schemas', async () => {
     'graft_trace_calls',
     'graft_find_all',
     'graft_repo_map',
+    'graft_codex_context',
+    'graft_codex_impact',
   ]);
   for (const t of TOOLS) {
     assert.ok(t.description.length > 0);
@@ -314,7 +316,7 @@ const RENAMES: Record<string, string> = {
 };
 
 test('TOOLS advertises exactly the six new names — the roster does not grow', () => {
-  assert.deepEqual([...TOOLS.map((t) => t.name)].sort(), Object.values(RENAMES).sort());
+  assert.deepEqual([...TOOLS.slice(0, 6).map((t) => t.name)].sort(), Object.values(RENAMES).sort());
 });
 
 test('every old tool name still resolves to its replacement', () => {

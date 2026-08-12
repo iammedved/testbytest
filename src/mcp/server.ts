@@ -5,6 +5,7 @@
 import { createInterface } from 'node:readline';
 import { TOOLS, callTool, type ToolResult } from './tools.js';
 import { mcpInstructions } from './instructions.js';
+import { resolveMcpRoot } from './root.js';
 
 function send(msg: object): void {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
@@ -32,12 +33,14 @@ export function toolCallResponse(r: ToolResult): object {
  * resolves package.json relative to the calling module, and from `dist/mcp/` that
  * lookup misses. The caller already knows it.
  */
-export function startMcpServer(root: string, dirOverride?: string, version = '0'): void {
+export function startMcpServer(explicitRoot?: string, dirOverride?: string, version = '0'): void {
+  let root = explicitRoot ?? resolveMcpRoot(process.env.GRAFT_ROOT);
+  let rootsNegotiated = false;
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     const text = line.trim();
     if (!text) return;
-    let msg: { id?: unknown; method?: string; params?: Record<string, any> };
+    let msg: { id?: unknown; method?: string; params?: Record<string, any>; result?: { roots?: Array<{ uri?: unknown }> } };
     try {
       msg = JSON.parse(text);
     } catch {
@@ -48,15 +51,22 @@ export function startMcpServer(root: string, dirOverride?: string, version = '0'
     const isNotification = id === undefined;
     switch (method) {
       case 'initialize':
+        rootsNegotiated = params?.capabilities?.roots !== undefined;
         reply(id, {
           protocolVersion: params?.protocolVersion ?? '2024-11-05',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, roots: {} },
           serverInfo: { name: 'graft', version },
           // The one channel that survives tool deferral — see ./instructions.ts.
           instructions: mcpInstructions(),
         });
         return;
       case 'notifications/initialized':
+        // A roots-capable host may now supply roots/list; never request before initialization.
+        if (!explicitRoot && rootsNegotiated) send({ jsonrpc: '2.0', id: 'graft-roots', method: 'roots/list', params: {} });
+        return;
+      case 'roots/list_changed':
+        if (!explicitRoot && rootsNegotiated) send({ jsonrpc: '2.0', id: 'graft-roots', method: 'roots/list', params: {} });
+        return;
       case 'notifications/cancelled':
         return; // notifications get no response
       case 'ping':
@@ -75,6 +85,7 @@ export function startMcpServer(root: string, dirOverride?: string, version = '0'
         // graph/refresh.ts). `callTool` absorbs its own errors, so the only thing
         // that can reject here is a bug — surface it as a JSON-RPC error rather
         // than an unhandled rejection that kills the server.
+        if (!root) { reply(id, toolCallResponse({ text: 'no valid MCP repository root is configured', isError: true })); return; }
         callTool(root, name, args, dirOverride).then(
           (r) => reply(id, toolCallResponse(r)),
           (err) => replyError(id, -32603, err instanceof Error ? err.message : String(err)),
@@ -82,6 +93,11 @@ export function startMcpServer(root: string, dirOverride?: string, version = '0'
         return;
       }
       default:
+        if (!method && id === 'graft-roots' && !explicitRoot) {
+          const roots = msg.result?.roots ?? [];
+          for (const item of roots) { const next = resolveMcpRoot(item.uri); if (next) { root = next; break; } }
+          return;
+        }
         if (!isNotification) replyError(id, -32601, `method not found: ${method}`);
     }
   });

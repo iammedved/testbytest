@@ -24,6 +24,8 @@ import {
   readWorkspace,
 } from '../graph/workspace.js';
 import type { NodeV1 } from '../graph/types.js';
+import { codexContext, validateContextArgs } from '../codex/context.js';
+import { codexImpact, validateImpactArgs } from '../codex/impact.js';
 
 export interface ToolDef {
   name: string;
@@ -122,6 +124,8 @@ export const TOOLS: ToolDef[] = [
       },
     },
   },
+  { name: 'graft_codex_context', description: 'Bounded Codex-oriented context pack with an honest receipt.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' }, limit: { type: 'number' }, max_chars: { type: 'number' } }, required: ['query'] } },
+  { name: 'graft_codex_impact', description: 'Bounded inbound/outbound dependency impact with an honest receipt.', inputSchema: { type: 'object', properties: { target: { type: 'string' }, direction: { type: 'string', enum: ['in', 'out'] }, depth: { type: 'number' }, limit: { type: 'number' }, max_chars: { type: 'number' }, scope: { type: 'string' } }, required: ['target'] } },
 ];
 
 /** Render every resolved match's header + edge report (or the loud zero-edge
@@ -244,6 +248,14 @@ export async function callTool(
         ? await ensureFreshChildren(root, ws.children, { contextDir: dirOverride })
         : await ensureFreshGraph(root, { contextDir: dirOverride });
       note = refreshNote(r);
+      if (name === 'graft_codex_context') {
+        const parsed = validateContextArgs(args); if ('error' in parsed) return { text: parsed.error, isError: true };
+        const result = codexContext(root, parsed, r.status); return note ? { ...result, text: `${note}\n${result.text}` } : result;
+      }
+      if (name === 'graft_codex_impact') {
+        const parsed = validateImpactArgs(args); if ('error' in parsed) return { text: parsed.error, isError: true };
+        const result = codexImpact(root, parsed, r.status); return note ? { ...result, text: `${note}\n${result.text}` } : result;
+      }
     }
     const fed = ws ? await callWorkspaceTool(root, dirOverride, name, args) : null;
     const res = fed ?? (await callSingleTool(root, name, args, dirOverride));

@@ -50,6 +50,7 @@ test('bundled MCP launches the package CLI locally without npx or network', () =
   assert.ok(server);
   assert.equal(server.command, 'node');
   assert.deepEqual(server.args, ['./dist/cli.js', 'mcp']);
+  assert.deepEqual(server.env_vars, ['GRAFT_ROOT']);
   assert.equal(server.tool_timeout_sec, 30);
   assert.ok(!('timeout' in server), 'legacy MCP timeout field must not be used');
   assert.doesNotMatch(JSON.stringify(server), /\bnpx\b|https?:\/\//i);

@@ -58,6 +58,8 @@ test('initialize → tools/list → tools/call round-trip', async () => {
     'graft_trace_calls',
     'graft_find_all',
     'graft_repo_map',
+    'graft_codex_context',
+    'graft_codex_impact',
   ]);
   const call = rs.find((r) => r.id === 3);
   assert.equal(call.result.isError, true); // unbuilt repo → soft error content

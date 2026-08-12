@@ -4,6 +4,7 @@
       "command": "node",
       "args": ["./dist/cli.js", "mcp"],
       "cwd": ".",
+      "env_vars": ["GRAFT_ROOT"],
       "tool_timeout_sec": 30
     }
   }
