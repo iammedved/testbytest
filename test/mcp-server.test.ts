@@ -5,6 +5,12 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { toolCallResponse } from '../src/mcp/server.js';
+
+test('MCP response preserves legacy shape unless structuredContent is defined', () => {
+  assert.deepEqual(toolCallResponse({ text: 'legacy', isError: false }), { content: [{ type: 'text', text: 'legacy' }], isError: false });
+  assert.deepEqual(toolCallResponse({ text: 'next', isError: false, structuredContent: { receipt: 1 } }), { content: [{ type: 'text', text: 'next' }], isError: false, structuredContent: { receipt: 1 } });
+});
 
 async function rpc(messages: object[], dir: string, expected: number): Promise<any[]> {
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp', dir], { stdio: ['pipe', 'pipe', 'pipe'] });

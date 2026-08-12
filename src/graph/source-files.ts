@@ -10,7 +10,8 @@ import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { walkDir } from "../ingest/fs.js";
 import { relPosix } from "../util/paths.js";
-import { readIncludeDirs } from "../util/state.js";
+import { readAdmissionPolicy, readIncludeDirs } from "../util/state.js";
+import { decideAdmission } from "./admission.js";
 import { languageOf } from "./extract.js";
 import { genericLangOf } from "./generic.js";
 
@@ -27,11 +28,13 @@ export function listSourceFiles(
   outDir: string,
   repoFiles: string[] = walkDir(root, readIncludeDirs(resolve(root))),
 ): string[] {
+  const resolvedRoot = resolve(root);
+  const policy = readAdmissionPolicy(resolvedRoot);
   // A file is a source file if a depth-tier grammar (languageOf) OR a breadth-tier
   // grammar (genericLangOf) claims its extension. Both must agree here or `build`
   // and `check` would enumerate different sets.
   return repoFiles.filter(
-    (f) => !f.startsWith(outDir) && (languageOf(f) !== null || genericLangOf(f) !== null),
+    (f) => !f.startsWith(outDir) && (languageOf(f) !== null || genericLangOf(f) !== null) && decideAdmission(relPosix(resolvedRoot, f), policy).admitted,
   );
 }
 

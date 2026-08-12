@@ -49,6 +49,8 @@ const LOCK_WAIT_MS = 2000;
 const LOCK_POLL_MS = 50;
 
 export interface RefreshResult {
+  /** Truthful graph freshness outcome, suitable for a receipt. */
+  status: "fresh" | "refreshed" | "stale_fallback" | "disabled" | "missing";
   /** True when the graph on disk was rebuilt by this call. */
   refreshed: boolean;
   /** What the probe found, when it ran and found something. */
@@ -63,7 +65,9 @@ export interface RefreshOptions {
   disabled?: boolean;
 }
 
-const CLEAN: RefreshResult = { refreshed: false };
+const CLEAN: RefreshResult = { refreshed: false, status: "fresh" };
+const DISABLED: RefreshResult = { refreshed: false, status: "disabled" };
+const MISSING: RefreshResult = { refreshed: false, status: "missing" };
 
 /** Env kill switch, for CI or anyone who wants queries to never write. */
 function envDisabled(): boolean {
@@ -148,7 +152,7 @@ async function seedUnderLock(
  * the context dir.
  */
 export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}): Promise<RefreshResult> {
-  if (opts.disabled || envDisabled()) return CLEAN;
+  if (opts.disabled || envDisabled()) return DISABLED;
   try {
     const dir = resolve(root);
     const outDir = contextDirFor(dir, opts.contextDir);
@@ -167,8 +171,8 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
       // opted into graft at all yet.
       if (!existsSync(wiringPath(outDir))) {
         return seed.busy
-          ? { refreshed: false, note: "another process is still copying the graph into this worktree — retry the query in a moment" }
-          : CLEAN;
+          ? { refreshed: false, status: "stale_fallback", note: "another process is still copying the graph into this worktree — retry the query in a moment" }
+          : MISSING;
       }
     }
     const seedNote = seededFrom ? `copied the graph from the main checkout (${seededFrom})` : undefined;
@@ -177,7 +181,7 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
     // or by a different extractor build. Rebuild once — that lays the fingerprint
     // down, so it costs exactly one build, not one per query.
     const drift = probeDrift(dir, outDir);
-    if (drift && isClean(drift)) return seedNote ? { refreshed: false, note: seedNote } : CLEAN;
+    if (drift && isClean(drift)) return seedNote ? { refreshed: false, status: "fresh", note: seedNote } : CLEAN;
 
     // On the default layout this is `<root>/graft/.cache/.sync.lock`, the very file
     // the Claude Code hooks lock — so this refresh and the background sync can
@@ -186,7 +190,7 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
     if (!(await waitForLock(lockCache))) {
       const busy = "a graph rebuild is already in flight — answering from the current graph";
       return {
-        refreshed: false,
+        refreshed: false, status: "stale_fallback",
         drift: drift ?? undefined,
         note: seedNote ? `${seedNote}; ${busy}` : busy,
       };
@@ -202,7 +206,7 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
       const now = drift ? probeDrift(dir, outDir) : null;
       if (now && isClean(now)) {
         invalidateGraphCaches(outDir);
-        return seedNote ? { refreshed: false, note: seedNote } : CLEAN;
+        return seedNote ? { refreshed: false, status: "fresh", note: seedNote } : CLEAN;
       }
       // Tier-1 only: no summarizer, so no LLM call and no network, ever. And
       // `graphOnly`: write the graph, the ask sidecar and the fingerprint, nothing
@@ -211,14 +215,14 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
       // card's mtime, and skipping them is most of what keeps this cheap.
       await buildGraph(dir, { contextDir: opts.contextDir, graphOnly: true });
       invalidateGraphCaches(outDir);
-      return { refreshed: true, drift: drift ?? undefined, note: seedNote };
+      return { refreshed: true, status: "refreshed", drift: drift ?? undefined, note: seedNote };
     } finally {
       unhook();
       releaseLockIn(lockCache);
     }
   } catch (err) {
     // Answering from a slightly stale graph beats failing the query.
-    return { refreshed: false, note: `graph refresh skipped: ${err instanceof Error ? err.message : String(err)}` };
+    return { refreshed: false, status: "stale_fallback", note: `graph refresh skipped: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -233,8 +237,9 @@ export async function ensureFreshChildren(
   children: string[],
   opts: RefreshOptions = {},
 ): Promise<RefreshResult> {
-  if (opts.disabled || envDisabled()) return CLEAN;
+  if (opts.disabled || envDisabled()) return DISABLED;
   const refreshedIn: string[] = [];
+  const statuses: RefreshResult["status"][] = [];
   let files = 0;
   for (const child of children) {
     // Deliberately NOT `opts`: `contextDirFor` returns an override verbatim and
@@ -245,13 +250,18 @@ export async function ensureFreshChildren(
     // clobbering the rest.) A child's graph always lives in its own `<child>/graft`,
     // which is exactly how `loadWorkspaceGraphs` reads them back.
     const r = await ensureFreshGraph(resolve(root, child), { disabled: opts.disabled });
+    statuses.push(r.status);
     if (!r.refreshed) continue;
     refreshedIn.push(child);
     files += r.drift ? driftCount(r.drift) : 0;
   }
+  // A workspace receipt must describe its least-fresh child, even when another
+  // child did rebuild during this call.
+  if (statuses.includes("stale_fallback")) return { refreshed: refreshedIn.length > 0, status: "stale_fallback" };
+  if (statuses.includes("missing")) return refreshedIn.length ? { refreshed: true, status: "missing" } : MISSING;
   if (!refreshedIn.length) return CLEAN;
   return {
-    refreshed: true,
+    refreshed: true, status: "refreshed",
     note: `refreshed ${refreshedIn.join(", ")} (${files || "?"} file${files === 1 ? "" : "s"} changed) before answering`,
   };
 }

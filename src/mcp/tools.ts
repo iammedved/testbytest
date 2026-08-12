@@ -30,6 +30,7 @@ export interface ToolDef {
   description: string;
   inputSchema: object;
 }
+export interface ToolResult { text: string; isError: boolean; structuredContent?: object; }
 
 const NO_GRAPH = 'no graph found — run `graft build` first';
 
@@ -230,7 +231,7 @@ export async function callTool(
   requestedName: string,
   args: Record<string, unknown>,
   dirOverride?: string,
-): Promise<{ text: string; isError: boolean }> {
+): Promise<ToolResult> {
   try {
     const name = canonicalToolName(requestedName);
     const ws = readWorkspace(root, dirOverride);

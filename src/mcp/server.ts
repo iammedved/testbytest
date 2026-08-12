@@ -3,7 +3,7 @@
  * stdout carries protocol messages ONLY; diagnostics go to stderr.
  */
 import { createInterface } from 'node:readline';
-import { TOOLS, callTool } from './tools.js';
+import { TOOLS, callTool, type ToolResult } from './tools.js';
 import { mcpInstructions } from './instructions.js';
 
 function send(msg: object): void {
@@ -16,6 +16,15 @@ function reply(id: unknown, result: object): void {
 
 function replyError(id: unknown, code: number, message: string): void {
   send({ jsonrpc: '2.0', id, error: { code, message } });
+}
+
+/** Add structured content only when a future product tool explicitly supplies it. */
+export function toolCallResponse(r: ToolResult): object {
+  const result: { content: { type: string; text: string }[]; isError: boolean; structuredContent?: object } = {
+    content: [{ type: 'text', text: r.text }], isError: r.isError,
+  };
+  if (r.structuredContent !== undefined) result.structuredContent = r.structuredContent;
+  return result;
 }
 
 /**
@@ -67,7 +76,7 @@ export function startMcpServer(root: string, dirOverride?: string, version = '0'
         // that can reject here is a bug — surface it as a JSON-RPC error rather
         // than an unhandled rejection that kills the server.
         callTool(root, name, args, dirOverride).then(
-          (r) => reply(id, { content: [{ type: 'text', text: r.text }], isError: r.isError }),
+          (r) => reply(id, toolCallResponse(r)),
           (err) => replyError(id, -32603, err instanceof Error ? err.message : String(err)),
         );
         return;

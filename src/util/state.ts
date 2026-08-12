@@ -9,8 +9,9 @@
  * on top of each other. `claude/state.ts` re-exports all of this, so nothing
  * outside had to change when it moved.
  */
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { INVALID_ADMISSION_POLICY, validateAdmissionPolicy, type AdmissionPolicyResult } from '../graph/admission.js';
 
 export interface Stats {
   nodeCount: number; edgeCount: number; languages: string[];
@@ -74,6 +75,7 @@ export interface BuildConfig {
    * no-flag build — and the fingerprint/refresh path, which never sees CLI
    * flags at all — behave identically to the invocation that set it. */
   includeDirs?: string[];
+  admission?: { allowPaths?: string[]; denyPaths?: string[]; denyExtensions?: string[] };
 }
 
 /** Local, Git-ignored repository configuration. Kept outside generated
@@ -100,6 +102,13 @@ function ensureBuildConfigIgnored(d: string): void {
 }
 
 export function readBuildConfig(d: string): BuildConfig | null { return readJson<BuildConfig>(buildConfigPath(d)); }
+/** Invalid persisted admission configuration fails source selection closed. */
+export function readAdmissionPolicy(d: string): AdmissionPolicyResult {
+  const path = buildConfigPath(d);
+  const config = readBuildConfig(d);
+  if (!config) return existsSync(path) ? INVALID_ADMISSION_POLICY : undefined;
+  return validateAdmissionPolicy(config.admission);
+}
 export function writeBuildConfig(d: string, c: BuildConfig): void {
   ensureBuildConfigIgnored(d);
   writeJsonAtomic(buildConfigPath(d), c);
