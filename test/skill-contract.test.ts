@@ -4,8 +4,9 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '..');
-const skill = readFileSync(resolve(root, 'skills/codex-graft/SKILL.md'), 'utf8');
-const agent = readFileSync(resolve(root, 'skills/codex-graft/agents/openai.yaml'), 'utf8');
+const normalizeLines = (text: string): string => text.replace(/\r\n/g, '\n');
+const skill = normalizeLines(readFileSync(resolve(root, 'skills/codex-graft/SKILL.md'), 'utf8'));
+const agent = normalizeLines(readFileSync(resolve(root, 'skills/codex-graft/agents/openai.yaml'), 'utf8'));
 
 test('skill is discoverable for cross-file navigation and impact work', () => {
   assert.match(skill, /^---\nname: codex-graft\ndescription: Use when .*unfamiliar.*cross-file.*impact.*navigation/m);
