@@ -26,6 +26,7 @@ import {
 import type { NodeV1 } from '../graph/types.js';
 import { codexContext, validateContextArgs } from '../codex/context.js';
 import { codexImpact, validateImpactArgs } from '../codex/impact.js';
+import { buildErrorReceipt } from '../codex/receipt.js';
 
 export interface ToolDef {
   name: string;
@@ -249,12 +250,12 @@ export async function callTool(
         : await ensureFreshGraph(root, { contextDir: dirOverride });
       note = refreshNote(r);
       if (name === 'graft_codex_context') {
-        const parsed = validateContextArgs(args); if ('error' in parsed) return { text: parsed.error, isError: true };
-        return codexContext(root, parsed, r.status, note ? `${note}\n` : "");
+        const parsed = validateContextArgs(args); if ('error' in parsed) { const text = `${note ? `${note}\n` : ""}${parsed.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, 'graft_codex_context', r.status, text) }; }
+        return codexContext(root, parsed, r.status, note ? `${note}\n` : "", dirOverride);
       }
       if (name === 'graft_codex_impact') {
-        const parsed = validateImpactArgs(args); if ('error' in parsed) return { text: parsed.error, isError: true };
-        return codexImpact(root, parsed, r.status, note ? `${note}\n` : "");
+        const parsed = validateImpactArgs(args); if ('error' in parsed) { const text = `${note ? `${note}\n` : ""}${parsed.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, 'graft_codex_impact', r.status, text) }; }
+        return codexImpact(root, parsed, r.status, note ? `${note}\n` : "", dirOverride);
       }
     }
     const fed = ws ? await callWorkspaceTool(root, dirOverride, name, args) : null;

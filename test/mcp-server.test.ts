@@ -22,6 +22,8 @@ test('MCP root accepts local native absolute paths and rejects relative or hosti
   assert.equal(resolveMcpRoot('relative/path'), null);
   assert.equal(resolveMcpRoot(`${root}/foo..bar`), null, 'non-existent is still rejected without treating dots as traversal');
   assert.equal(resolveMcpRoot('file:///tmp/%2fescape'), null);
+  assert.equal(resolveMcpRoot('\\\\server\\share'), null);
+  assert.equal(resolveMcpRoot('//server/share'), null);
   assert.equal(resolveMcpRoot('C:/not-a-real-directory'), null);
 });
 

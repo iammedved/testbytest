@@ -5,6 +5,7 @@ import { isAbsolute, resolve } from "node:path";
 /** Resolve an explicit local MCP root without accepting URLs that escape it. */
 export function resolveMcpRoot(value: unknown): string | null {
   if (typeof value !== "string" || !value || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  if (value.startsWith("\\\\") || value.startsWith("//")) return null;
   try {
     let path = value;
     if (value.startsWith("file:")) {

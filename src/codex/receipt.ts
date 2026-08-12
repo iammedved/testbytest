@@ -51,3 +51,6 @@ export function buildContextReceipt(input: ContextReceiptInput) {
     tokens: { unit: "estimated_from_characters_div_4" as const, baseline: baselineTokens, output: outputTokens, delta: Math.max(0, baselineTokens - outputTokens) },
   };
 }
+export function buildErrorReceipt(root: string, tool: ReceiptTool, freshness: GraphFreshness, text: string) {
+  return buildContextReceipt({ tool, repositoryRoot: root, freshness, evidence: { selected: 0, returned: 0, omitted: 0 }, truncation: { applied: false, reason: "none" }, baselineCharacters: 0, outputText: text });
+}

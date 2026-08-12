@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Graft } from "../engine.js";
 import { formatAsk } from "../ask/ask.js";
-import { buildContextReceipt, type GraphFreshness } from "./receipt.js";
+import { buildContextReceipt, buildErrorReceipt, type GraphFreshness } from "./receipt.js";
 import { readWorkspace } from "../graph/workspace.js";
 
 export interface ContextArgs { query: string; scope?: string; limit: number; maxChars: number; }
@@ -25,9 +25,9 @@ export function validateContextArgs(args: Record<string, unknown>): ContextArgs 
   return args.scope === undefined ? { query, limit, maxChars } : { query, scope: args.scope as string, limit, maxChars };
 }
 export function clipCodePoints(text: string, max: number): string { return Array.from(text).slice(0, max).join(""); }
-export function selectCodexRoot(root: string, scope: string | undefined): { root: string; scope?: string; prefix: string } | { error: string } {
-  const workspace = readWorkspace(root);
-  if (!workspace) return { root, scope, prefix: "" };
+export function selectCodexRoot(root: string, scope: string | undefined, dirOverride?: string): { root: string; scope?: string; prefix: string; dirOverride?: string } | { error: string } {
+  const workspace = readWorkspace(root, dirOverride);
+  if (!workspace) return { root, scope, prefix: "", dirOverride };
   if (!scope) return { error: "workspace context requires an explicit child scope; select a child scope" };
   const [child, ...rest] = scope.split("/");
   if (!workspace.children.includes(child)) return { error: "workspace context requires an explicit child scope; select a child scope" };
@@ -45,9 +45,9 @@ function wholeBlocks(blocks: string[], maxChars: number, prefix: string): { text
 function baseline(root: string, paths: string[]): number {
   let n = 0; for (const path of new Set(paths)) { try { n += Array.from(readFileSync(join(root, path), "utf8")).length; } catch {} } return n;
 }
-export function codexContext(root: string, args: ContextArgs, freshness: GraphFreshness, prefix = "") {
-  const routed = selectCodexRoot(root, args.scope); if ("error" in routed) return { text: routed.error, isError: true };
-  const rawResult = new Graft().ask(routed.root, args.query, { limit: args.limit, source: true, in: routed.scope });
+export function codexContext(root: string, args: ContextArgs, freshness: GraphFreshness, prefix = "", dirOverride?: string) {
+  const routed = selectCodexRoot(root, args.scope, dirOverride); if ("error" in routed) { const text = `${prefix}${routed.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, "graft_codex_context", freshness, text) }; }
+  const rawResult = new Graft({ contextDir: routed.dirOverride }).ask(routed.root, args.query, { limit: args.limit, source: true, in: routed.scope });
   const result = routed.prefix ? { ...rawResult, hits: rawResult.hits.map((hit) => ({ ...hit, pointer: `${routed.prefix}${hit.pointer}` })) } : rawResult;
   const blocks = result.hits.map((hit) => formatAsk({ ...result, hits: [hit] }).trim());
   const clipped = wholeBlocks(blocks, args.maxChars, prefix);

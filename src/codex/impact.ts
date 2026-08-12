@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contextDirFor } from "../context/node-file.js";
 import { edgeWalk, resolveSymbol, type Direction } from "../graph/traverse.js";
-import { buildContextReceipt, type GraphFreshness } from "./receipt.js";
+import { buildContextReceipt, buildErrorReceipt, type GraphFreshness } from "./receipt.js";
 import { clipCodePoints, isCanonicalScope, selectCodexRoot } from "./context.js";
 
 export interface ImpactArgs { target: string; direction: Direction; depth: number; limit: number; maxChars: number; scope?: string; }
@@ -24,10 +24,10 @@ export function validateImpactArgs(args: Record<string, unknown>): ImpactArgs | 
   if (args.scope !== undefined && !isCanonicalScope(args.scope)) return { error: "scope must be a canonical repo-relative path" };
   return typeof args.scope === "string" ? { target, direction, depth, limit, maxChars, scope: args.scope } : { target, direction, depth, limit, maxChars };
 }
-export function codexImpact(root: string, args: ImpactArgs, freshness: GraphFreshness, prefix = "") {
-  const selectedRoot = selectCodexRoot(root, args.scope); if ("error" in selectedRoot) return { text: selectedRoot.error, isError: true };
-  const graph = loadGraphCached(contextDirFor(selectedRoot.root)); if (!graph) return { text: "no graph found — run `graft build` first", isError: true };
-  const matches = resolveSymbol(graph, args.target, selectedRoot.scope ? { in: selectedRoot.scope } : {}); if (!matches.length) return { text: `no symbol "${args.target}" in the graph`, isError: true };
+export function codexImpact(root: string, args: ImpactArgs, freshness: GraphFreshness, prefix = "", dirOverride?: string) {
+  const selectedRoot = selectCodexRoot(root, args.scope, dirOverride); if ("error" in selectedRoot) { const text = `${prefix}${selectedRoot.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, "graft_codex_impact", freshness, text) }; }
+  const graph = loadGraphCached(contextDirFor(selectedRoot.root, selectedRoot.dirOverride)); if (!graph) { const text = `${prefix}no graph found — run \`graft build\` first`; return { text, isError: true, structuredContent: buildErrorReceipt(selectedRoot.root, "graft_codex_impact", freshness, text) }; }
+  const matches = resolveSymbol(graph, args.target, selectedRoot.scope ? { in: selectedRoot.scope } : {}); if (!matches.length) { const text = `${prefix}no symbol "${args.target}" in the graph`; return { text, isError: true, structuredContent: buildErrorReceipt(selectedRoot.root, "graft_codex_impact", freshness, text) }; }
   const unique = new Map<string, ReturnType<typeof edgeWalk>[number]>();
   for (const hit of matches.flatMap((match) => edgeWalk(graph, match, args.direction, args.depth))) if (hit.node && !unique.has(hit.node.id)) unique.set(hit.node.id, hit);
   const selectedHits = [...unique.values()].sort((a, b) =>
