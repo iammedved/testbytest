@@ -1,0 +1,25 @@
+{
+  "name": "codex-graft",
+  "version": "0.1.0",
+  "description": "Unofficial community bridge for local Graft repository navigation in Codex.",
+  "author": {
+    "name": "iammedved"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/iammedved/testbytest#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iammedved/testbytest.git"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Graft Bridge for Codex — Community",
+    "shortDescription": "Navigate local repository structure and impact with Graft.",
+    "longDescription": "An unofficial community plugin, not affiliated with or endorsed by OpenAI or NanoNets.",
+    "developerName": "iammedved",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Use $codex-graft to map this repository and validate the impact of my requested change."
+  },
+  "mcpServers": "./.mcp.json"
+}

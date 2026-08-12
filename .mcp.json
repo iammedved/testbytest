@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "codex-graft": {
+      "command": "node",
+      "args": ["./dist/cli.js", "mcp"],
+      "cwd": ".",
+      "timeout": 30000
+    }
+  }
+}

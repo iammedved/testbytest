@@ -1,0 +1,4 @@
+interface:
+  display_name: "Graft Bridge for Codex - Community"
+  short_description: "Navigate and validate codebase impact with local Graft context"
+  default_prompt: "Use $codex-graft to map this repository and validate the impact of my requested change."
