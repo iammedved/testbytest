@@ -46,6 +46,7 @@ function baseline(root: string, paths: string[]): number {
   let n = 0; for (const path of new Set(paths)) { try { n += Array.from(readFileSync(join(root, path), "utf8")).length; } catch {} } return n;
 }
 export function codexContext(root: string, args: ContextArgs, freshness: GraphFreshness, prefix = "", dirOverride?: string) {
+  try {
   const routed = selectCodexRoot(root, args.scope, dirOverride); if ("error" in routed) { const text = `${prefix}${routed.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, "graft_codex_context", freshness, text) }; }
   const rawResult = new Graft({ contextDir: routed.dirOverride }).ask(routed.root, args.query, { limit: args.limit, source: true, in: routed.scope });
   const result = routed.prefix ? { ...rawResult, hits: rawResult.hits.map((hit) => ({ ...hit, pointer: `${routed.prefix}${hit.pointer}` })) } : rawResult;
@@ -55,4 +56,8 @@ export function codexContext(root: string, args: ContextArgs, freshness: GraphFr
   const selected = blocks.length;
   const omitted = selected - returned;
   return { text: clipped.text || "no evidence block fits within max_chars", isError: false, structuredContent: buildContextReceipt({ tool: "graft_codex_context", repositoryRoot: routed.root, freshness, evidence: { selected, returned, omitted }, truncation: { applied: omitted > 0, reason: omitted > 0 ? "budget" : "none" }, baselineCharacters: baseline(routed.root, rawResult.hits.slice(0, returned).map((hit) => hit.pointer.split(":")[0])), outputCharacters: Array.from(clipped.text || "no evidence block fits within max_chars").length }) };
+  } catch (error) {
+    const text = `${prefix}${error instanceof Error ? error.message : String(error)}`;
+    return { text, isError: true, structuredContent: buildErrorReceipt(root, "graft_codex_context", freshness, text) };
+  }
 }

@@ -121,6 +121,18 @@ test('graft_find_code: `in` arg round-trips — narrows results to the prefix an
   assert.match(miss.text, /or any path prefix/);
 });
 
+test('Codex tools turn a valid but unindexed scope into a receipt-bearing soft error', async () => {
+  const d = builtRepo();
+  for (const [name, args] of [["graft_codex_context", { query: "add", scope: "missing" }], ["graft_codex_impact", { target: "add", scope: "missing" }]] as const) {
+    const result = await callTool(d, name, args);
+    assert.equal(result.isError, true);
+    const receipt = result.structuredContent as any;
+    assert.ok(receipt);
+    assert.equal(receipt.characters.output, Array.from(result.text).length);
+    assert.equal(receipt.evidence.selected, 0);
+  }
+});
+
 test('graft_check_freshness reports the wiring state', async () => {
   const d = builtRepo();
   const r = await callTool(d, 'graft_check_freshness', {});
