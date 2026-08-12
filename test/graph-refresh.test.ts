@@ -116,6 +116,16 @@ test("ensureFreshGraph does nothing when there is no graph at all", async () => 
   assert.equal(probeDrift(d, outOf(d)), null, "and it did not build one behind the user's back");
 });
 
+test("an early refresh failure with no graph reports missing rather than stale fallback", async () => {
+  const d = repo();
+  const invalidContext = join(d, "not-a-directory");
+  writeFileSync(invalidContext, "file");
+  const r = await ensureFreshGraph(d, { contextDir: invalidContext });
+  assert.equal(r.refreshed, false);
+  assert.equal(r.status, "missing");
+  assert.match(r.note ?? "", /graph refresh skipped/);
+});
+
 test("GRAFT_NO_REFRESH and { disabled } both short-circuit", async () => {
   const d = repo();
   await buildGraph(d);

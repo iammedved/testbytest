@@ -36,6 +36,10 @@ export function buildContextReceipt(input: ContextReceiptInput) {
   const selected = safeCount(input.evidence.selected, "evidence.selected");
   const returned = safeCount(input.evidence.returned, "evidence.returned");
   const omitted = safeCount(input.evidence.omitted, "evidence.omitted");
+  if (selected !== returned + omitted) throw new TypeError("evidence.selected must equal returned plus omitted");
+  if (input.truncation.applied !== (input.truncation.reason !== "none") || (input.truncation.applied && omitted === 0)) {
+    throw new TypeError("truncation must describe omitted evidence truthfully");
+  }
   const baseline = characters(input.baselineText, input.baselineCharacters, "baselineCharacters");
   const output = characters(input.outputText, input.outputCharacters, "outputCharacters");
   const baselineTokens = Math.ceil(baseline / 4);

@@ -12,7 +12,7 @@ const GENERATED_SEGMENTS = new Set(["generated", "bundles"]);
 const GENERATED_MARKERS = [".min.", ".bundle.", ".generated.", ".gen."];
 
 function canonicalPath(value: unknown): string | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PATH_LENGTH) return null;
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PATH_LENGTH || /[\u0000-\u001f\u007f]/.test(value)) return null;
   if (value.startsWith("/") || value.startsWith("//") || value.includes("//") || value.includes("\\") || /^[a-zA-Z]:/.test(value)) return null;
   const segments = value.split("/");
   if (segments.some((segment) => !segment || segment === "." || segment === ".." || FORBIDDEN_PATH_CHARS.test(segment))) return null;
@@ -30,11 +30,13 @@ function validList(value: unknown, cap: number, validator: (item: unknown) => st
 /** Validate only literal, bounded policy arrays. */
 export function validateAdmissionPolicy(value: unknown): AdmissionPolicyResult {
   if (value === undefined) return undefined;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return INVALID_ADMISSION_POLICY;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return INVALID_ADMISSION_POLICY;
   const raw = value as Record<string, unknown>;
+  const keys = Object.keys(raw);
+  if (keys.some((key) => key !== "allowPaths" && key !== "denyPaths" && key !== "denyExtensions")) return INVALID_ADMISSION_POLICY;
   const policy: AdmissionPolicy = {};
   for (const [key, cap, validator] of [["allowPaths", 128, canonicalPath], ["denyPaths", 128, canonicalPath], ["denyExtensions", 64, canonicalExtension]] as const) {
-    if (!(key in raw)) continue;
+    if (!Object.hasOwn(raw, key)) continue;
     const list = validList(raw[key], cap, validator);
     if (!list) return INVALID_ADMISSION_POLICY;
     policy[key] = list;

@@ -222,7 +222,16 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
     }
   } catch (err) {
     // Answering from a slightly stale graph beats failing the query.
-    return { refreshed: false, status: "stale_fallback", note: `graph refresh skipped: ${err instanceof Error ? err.message : String(err)}` };
+    const note = `graph refresh skipped: ${err instanceof Error ? err.message : String(err)}`;
+    try {
+      const dir = resolve(root);
+      const outDir = contextDirFor(dir, opts.contextDir);
+      return existsSync(wiringPath(outDir))
+        ? { refreshed: false, status: "stale_fallback", note }
+        : { refreshed: false, status: "missing", note };
+    } catch {
+      return { refreshed: false, status: "missing", note };
+    }
   }
 }
 

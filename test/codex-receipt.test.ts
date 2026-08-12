@@ -37,11 +37,28 @@ test("receipt rejects unsafe counts and labels omitted truncation", () => {
     tool: "graft_codex_impact",
     repositoryRoot: "/repo",
     freshness: "missing",
-    evidence: { selected: 0, returned: 0, omitted: 0 },
+    evidence: { selected: 1, returned: 0, omitted: 1 },
     truncation: { applied: true, reason: "omitted" },
     baselineCharacters: 0,
     outputCharacters: 0,
   });
   assert.equal(receipt.truncation.reason, "omitted");
   assert.equal(receipt.tokens.unit, "estimated_from_characters_div_4");
+});
+
+test("receipt enforces evidence conservation and truncation truthfulness", () => {
+  const base = {
+    tool: "graft_codex_context" as const,
+    repositoryRoot: "/repo",
+    freshness: "fresh" as const,
+    evidence: { selected: 2, returned: 1, omitted: 1 },
+    truncation: { applied: true, reason: "budget" as const },
+    baselineCharacters: 8,
+    outputCharacters: 4,
+  };
+  assert.throws(() => buildContextReceipt({ ...base, evidence: { selected: 1, returned: 2, omitted: 0 } }));
+  assert.throws(() => buildContextReceipt({ ...base, evidence: { selected: 2, returned: 1, omitted: 0 } }));
+  assert.throws(() => buildContextReceipt({ ...base, truncation: { applied: false, reason: "budget" } }));
+  assert.throws(() => buildContextReceipt({ ...base, truncation: { applied: true, reason: "none" } }));
+  assert.throws(() => buildContextReceipt({ ...base, evidence: { selected: 1, returned: 1, omitted: 0 } }));
 });
