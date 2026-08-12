@@ -6,7 +6,7 @@ export interface Frontmatter {
 }
 
 const OPENING = /^(?:\uFEFF)?---\r?\n/;
-const CLOSING = /\r?\n---(?:\r?\n|$)/;
+const CLOSING = /(?:^|\r?\n)---(?:\r?\n|$)/;
 
 /** Parse the YAML frontmatter subset used by graft's markdown graph files. */
 export function parseFrontmatter(source: string): Frontmatter {
@@ -15,7 +15,8 @@ export function parseFrontmatter(source: string): Frontmatter {
   const rest = source.slice(opening[0].length);
   const closing = CLOSING.exec(rest);
   if (!closing || closing.index === undefined) return { data: {}, content: source };
-  const parsed = load(rest.slice(0, closing.index));
+  const yaml = rest.slice(0, closing.index);
+  const parsed = yaml === '' ? null : load(yaml);
   if (parsed !== null && (typeof parsed !== 'object' || Array.isArray(parsed))) {
     throw new Error('frontmatter must be a mapping');
   }
