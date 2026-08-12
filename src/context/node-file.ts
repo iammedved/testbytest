@@ -23,7 +23,7 @@
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import matter from "gray-matter";
+import { parseFrontmatter, stringifyFrontmatter } from "../util/frontmatter.js";
 import { contentHash, normalizeName } from "../util/id.js";
 import { relPosix, stripTrailingSlashes } from "../util/paths.js";
 // Value-only import of a constant; `write.ts` pulls in nothing from here, so no cycle.
@@ -204,8 +204,7 @@ export function renderNodeFile(node: ContextNode): string {
     generator: { version: MANIFEST_VERSION },
   };
   const body = `${GEN_START}\n${renderGenerated(node)}${GEN_END}\n${node.human}`;
-  // gray-matter appends a trailing newline; keep output stable across runs.
-  return matter.stringify(body, data);
+  return stringifyFrontmatter(body, data);
 }
 
 /**
@@ -227,7 +226,7 @@ export function writeNode(dir: string, node: ContextNode): string {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${node.slug}.md`);
   if (existsSync(path)) {
-    const parsed = matter(readFileSync(path, "utf8"));
+    const parsed = parseFrontmatter(readFileSync(path, "utf8"));
     node = { ...node, human: preserveHuman(parsed.content) };
   } else {
     node = { ...node, human: node.human || defaultHuman() };
@@ -252,7 +251,7 @@ export function readNodes(dir: string): ParsedNode[] {
   const out: ParsedNode[] = [];
   for (const entry of readdirSync(dir)) {
     if (!entry.endsWith(".md") || entry === "INDEX.md") continue;
-    const fm = matter(readFileSync(join(dir, entry), "utf8")).data as Record<string, unknown>;
+    const fm = parseFrontmatter(readFileSync(join(dir, entry), "utf8")).data;
     out.push({
       slug: String(fm.slug ?? entry.replace(/\.md$/, "")),
       name: String(fm.name ?? ""),

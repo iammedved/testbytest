@@ -1,6 +1,6 @@
 {
-  "name": "@nanonets/graft",
-  "version": "0.10.0",
+  "name": "@iammedved/codex-graft",
+  "version": "0.1.0",
   "description": "Build a repo's context graph as a folder of linked markdown files that live in the repo and stay in sync with the code through git.",
   "keywords": [
     "ai",
@@ -14,11 +14,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NanoNets/context-graph-engine.git"
+    "url": "git+https://github.com/iammedved/testbytest.git"
   },
-  "homepage": "https://github.com/NanoNets/context-graph-engine#readme",
+  "homepage": "https://github.com/iammedved/testbytest#readme",
   "bugs": {
-    "url": "https://github.com/NanoNets/context-graph-engine/issues"
+    "url": "https://github.com/iammedved/testbytest/issues"
   },
   "publishConfig": {
     "access": "public"
@@ -34,7 +34,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "graft": "dist/cli.js"
+    "graft": "dist/cli.js",
+    "codex-graft": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -58,7 +59,7 @@
     "@anthropic-ai/sdk": "^0.113.0",
     "commander": "^15.0.0",
     "dotenv": "^17.4.2",
-    "gray-matter": "^4.0.3",
+    "js-yaml": "^5.2.3",
     "openai": "^6.45.0",
     "tree-sitter": "^0.21.1",
     "tree-sitter-go": "^0.23.4",
@@ -71,6 +72,7 @@
   },
   "devDependencies": {
     "@types/d3-force": "^3.0.10",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^26.1.0",
     "d3-force": "^3.0.0",
     "esbuild": "^0.28.1",

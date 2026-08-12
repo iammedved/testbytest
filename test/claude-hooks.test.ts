@@ -410,6 +410,24 @@ test('tool-savings sums every footer when one payload carries several', async ()
   }
 });
 
+test('tool-savings accepts legacy locale group separators while emitted markers use ASCII', async () => {
+  const separators = [',', ' ', '\u202f', '\u00a0'];
+  for (const separator of separators) {
+    const d = mkdtempSync(join(tmpdir(), 'graft-savings-locale-'));
+    process.env.CLAUDE_PROJECT_DIR = d;
+    try {
+      const stdin = JSON.stringify({
+        session_id: separator.codePointAt(0)!.toString(16),
+        tool_response: { stdout: `[graft] tokens saved ≈ 2${separator}181 (89%)` },
+      });
+      await runWithStdin(stdin, () => main('tool-savings'));
+      assert.equal(readSession(d, separator.codePointAt(0)!.toString(16)).savedTokens, 2181);
+    } finally {
+      delete process.env.CLAUDE_PROJECT_DIR;
+    }
+  }
+});
+
 test('tool-savings is a no-op (no session file) when the tool output has no graft footer', async () => {
   const d = mkdtempSync(join(tmpdir(), 'graft-savings-'));
   process.env.CLAUDE_PROJECT_DIR = d;

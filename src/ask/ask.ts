@@ -15,9 +15,9 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import matter from "gray-matter";
+import { parseFrontmatter } from "../util/frontmatter.js";
 import { contextDirFor } from "../context/node-file.js";
-import { withSavings, savingsFor, SAVINGS_TURN_NUDGE, type Savings } from "../context/savings.js";
+import { formatSavingsNumber, withSavings, savingsFor, SAVINGS_TURN_NUDGE, type Savings } from "../context/savings.js";
 import { loadGraphCached, loadAskIndexCached } from "../graph/load.js";
 import {
   assertPrefixIndexed,
@@ -114,7 +114,7 @@ function loadCorpus(outDir: string): Corpus {
   if (existsSync(outDir)) {
     for (const entry of readdirSync(outDir)) {
       if (!entry.endsWith(".md") || entry === "INDEX.md") continue;
-      const parsed = matter(readFileSync(join(outDir, entry), "utf8"));
+      const parsed = parseFrontmatter(readFileSync(join(outDir, entry), "utf8"));
       const fm = parsed.data as Record<string, unknown>;
       const sources = Array.isArray(fm.sources)
         ? (fm.sources as Array<{ path: string }>).map((s) => s.path)
@@ -995,9 +995,9 @@ function askSavingsLine(r: AskResult, body: string): string {
   const saved = base - pack;
   const pct = Math.round((saved / base) * 100);
   return (
-    `[graft] tokens saved ≈ ${saved.toLocaleString()} (${pct}%) — this pack ≈ ` +
-    `${pack.toLocaleString()} tok vs reading the ${r.saved.files} source file(s) whole ≈ ` +
-    `${base.toLocaleString()} tok. Estimate (baseline = those files read in full).` +
+    `[graft] tokens saved ≈ ${formatSavingsNumber(saved)} (${pct}%) — this pack ≈ ` +
+    `${formatSavingsNumber(pack)} tok vs reading the ${r.saved.files} source file(s) whole ≈ ` +
+    `${formatSavingsNumber(base)} tok. Estimate (baseline = those files read in full).` +
     SAVINGS_TURN_NUDGE
   );
 }
