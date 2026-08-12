@@ -25,8 +25,10 @@ export function validateImpactArgs(args: Record<string, unknown>): ImpactArgs | 
   return typeof args.scope === "string" ? { target, direction, depth, limit, maxChars, scope: args.scope } : { target, direction, depth, limit, maxChars };
 }
 export function codexImpact(root: string, args: ImpactArgs, freshness: GraphFreshness, prefix = "", dirOverride?: string) {
+  let receiptRoot = root;
   try {
   const selectedRoot = selectCodexRoot(root, args.scope, dirOverride); if ("error" in selectedRoot) { const text = `${prefix}${selectedRoot.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, "graft_codex_impact", freshness, text) }; }
+  receiptRoot = selectedRoot.root;
   const graph = loadGraphCached(contextDirFor(selectedRoot.root, selectedRoot.dirOverride)); if (!graph) { const text = `${prefix}no graph found — run \`graft build\` first`; return { text, isError: true, structuredContent: buildErrorReceipt(selectedRoot.root, "graft_codex_impact", freshness, text) }; }
   const matches = resolveSymbol(graph, args.target, selectedRoot.scope ? { in: selectedRoot.scope } : {}); if (!matches.length) { const text = `${prefix}no symbol "${args.target}" in the graph`; return { text, isError: true, structuredContent: buildErrorReceipt(selectedRoot.root, "graft_codex_impact", freshness, text) }; }
   const unique = new Map<string, ReturnType<typeof edgeWalk>[number]>();
@@ -45,6 +47,6 @@ export function codexImpact(root: string, args: ImpactArgs, freshness: GraphFres
   return { text, isError: false, structuredContent: buildContextReceipt({ tool: "graft_codex_impact", repositoryRoot: selectedRoot.root, freshness, evidence: { selected: selectedHits.length, returned: kept.length, omitted }, truncation: { applied: omitted > 0, reason }, baselineCharacters: sourceCharacters(selectedRoot.root, selectedHits.map((hit) => hit.node!.path)), outputCharacters: Array.from(text).length }) };
   } catch (error) {
     const text = `${prefix}${error instanceof Error ? error.message : String(error)}`;
-    return { text, isError: true, structuredContent: buildErrorReceipt(root, "graft_codex_impact", freshness, text) };
+    return { text, isError: true, structuredContent: buildErrorReceipt(receiptRoot, "graft_codex_impact", freshness, text) };
   }
 }

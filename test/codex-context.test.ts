@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { validateContextArgs, clipCodePoints, codexContext } from "../src/codex/context.js";
 import { writeWorkspace } from "../src/graph/workspace.js";
+import { buildErrorReceipt } from "../src/codex/receipt.js";
 
 test("context arguments are bounded and clipping preserves Unicode code points", () => {
   assert.deepEqual(validateContextArgs({ query: "  add numbers  ", limit: 2, max_chars: 1000 }), { query: "add numbers", limit: 2, maxChars: 1000 });
@@ -32,4 +33,6 @@ test("workspace context requires one child scope and prefixes the selected child
   const prefixed = codexContext(root, { query: "add", scope: "api", limit: 2, maxChars: 1000 }, "refreshed", "[graft] refreshed\n");
   assert.equal((prefixed.structuredContent as any).characters.output, Array.from(prefixed.text).length);
   assert.match(prefixed.text, /^\[graft\] refreshed/);
+  const innerError = codexContext(root, { query: "add", scope: "api/missing", limit: 2, maxChars: 1000 }, "fresh");
+  assert.deepEqual((innerError.structuredContent as any).repository, buildErrorReceipt(child, "graft_codex_context", "fresh", innerError.text).repository);
 });

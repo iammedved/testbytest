@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { validateImpactArgs, codexImpact } from "../src/codex/impact.js";
 import { writeWorkspace } from "../src/graph/workspace.js";
+import { buildErrorReceipt } from "../src/codex/receipt.js";
 
 test("impact arguments reject invalid direction, depth, and bounds", () => {
   assert.deepEqual(validateImpactArgs({ target: "add", direction: "out", depth: 2, limit: 3, max_chars: 1000 }), { target: "add", direction: "out", depth: 2, limit: 3, maxChars: 1000 });
@@ -31,4 +32,6 @@ test("workspace impact refuses an unscoped call and routes one explicit child", 
   assert.equal(receipt.evidence.selected, 2);
   assert.equal(receipt.evidence.returned, 2);
   assert.ok(receipt.characters.baseline > 0);
+  const innerError = codexImpact(root, { target: "add", scope: "api/missing", direction: "in", depth: 2, limit: 10, maxChars: 1000 }, "fresh");
+  assert.deepEqual((innerError.structuredContent as any).repository, buildErrorReceipt(child, "graft_codex_impact", "fresh", innerError.text).repository);
 });
