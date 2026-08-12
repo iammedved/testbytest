@@ -133,6 +133,23 @@ test('Codex tools turn a valid but unindexed scope into a receipt-bearing soft e
   }
 });
 
+test('Codex tools keep a path-free missing receipt when malformed graph configuration throws before refresh', async () => {
+  const d = builtRepo();
+  for (const [name, args] of [["graft_codex_context", { query: "add" }], ["graft_codex_impact", { target: "add" }]] as const) {
+    // `contextDirFor` returns a truthy override verbatim.  An object is an
+    // invalid graph-directory configuration, so workspace discovery throws
+    // before the normal refresh/receipt path can run.
+    const result = await callTool(d, name, args, {} as unknown as string);
+    assert.equal(result.isError, true);
+    const receipt = result.structuredContent as any;
+    assert.ok(receipt);
+    assert.equal(receipt.tool, name);
+    assert.equal(receipt.graph.freshness, 'missing');
+    assert.equal(receipt.repository.identity, 'unavailable');
+    assert.equal(JSON.stringify(receipt).includes(d), false);
+  }
+});
+
 test('graft_check_freshness reports the wiring state', async () => {
   const d = builtRepo();
   const r = await callTool(d, 'graft_check_freshness', {});

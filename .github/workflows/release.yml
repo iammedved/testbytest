@@ -52,6 +52,7 @@ jobs:
           npm run build
           npm test
           npm audit --audit-level=high
+          node scripts/validate-codex-package.mjs .
       - id: package
         name: Pack and validate distributable contents
         shell: bash
@@ -70,6 +71,7 @@ jobs:
             package/skills/codex-graft/SKILL.md \
             package/dist/cli.js \
             package/dist/index.js \
+            package/scripts/validate-codex-package.mjs \
             package/scripts/windows/Install-CodexGraft.ps1 \
             package/scripts/windows/Update-CodexGraft.ps1 \
             package/scripts/windows/Register-CodexGraftUpdater.ps1 \
@@ -122,6 +124,9 @@ jobs:
           [[ -f "$TGZ" && -f "$SHA_FILE" ]] || exit 1
           [[ "$(sha256sum "$TGZ" | cut -d ' ' -f 1)" == "$RELEASE_SHA256" ]] || exit 1
           [[ "$(awk '{print $1}' "$SHA_FILE")" == "$RELEASE_SHA256" ]] || exit 1
+          readonly VALIDATION_DIR="$(mktemp -d)"
+          tar -xzf "$TGZ" -C "$VALIDATION_DIR"
+          node "$VALIDATION_DIR/package/scripts/validate-codex-package.mjs" "$VALIDATION_DIR/package"
           readonly PACKAGED_VERSION="$(tar -xOzf "$TGZ" package/package.json | node --input-type=module -e 'let body=""; process.stdin.on("data", chunk => body += chunk); process.stdin.on("end", () => process.stdout.write(JSON.parse(body).version));')"
           [[ "$PACKAGED_VERSION" == "$RELEASE_VERSION" && "v$PACKAGED_VERSION" == "$RELEASE_TAG" ]] || exit 1
           npm publish "$TGZ" --provenance --access public --ignore-scripts

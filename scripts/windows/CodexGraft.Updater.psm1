@@ -22,6 +22,33 @@ function New-CodexGraftPlan([string]$TestStateRoot, [switch]$AllowTestStateRoot)
   [pscustomobject]@{ action='check'; stateRoot=(Get-CodexGraftStateRoot $TestStateRoot $AllowTestStateRoot); requiresCodexActivation=$true; message='requires verified PackageFile, ExpectedSha256, and stable Version' }
 }
 
+function Get-CodexGraftReleaseCheck([string]$Root, [string]$TestReleaseMetadataFile, [string]$TestReleaseChecksumFile) {
+  $metadata = $null; $checksum = $null
+  if ($TestReleaseMetadataFile -or $TestReleaseChecksumFile) {
+    if (-not $TestReleaseMetadataFile -or -not $TestReleaseChecksumFile -or -not (Test-CodexGraftTempPath $TestReleaseMetadataFile) -or -not (Test-CodexGraftTempPath $TestReleaseChecksumFile)) { throw 'test release metadata requires paired files contained by the OS temporary directory' }
+    try { $metadata = Get-Content -LiteralPath $TestReleaseMetadataFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop; $checksum = Get-Content -LiteralPath $TestReleaseChecksumFile -Raw -ErrorAction Stop } catch { throw 'test release metadata is unavailable or malformed' }
+  } else {
+    try { $metadata = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/iammedved/testbytest/releases/latest' -Headers @{ Accept='application/vnd.github+json'; 'User-Agent'='CodexGraft-release-check' } -TimeoutSec 15 -ErrorAction Stop } catch { throw 'release metadata is unavailable' }
+  }
+  if ($null -eq $metadata -or $metadata.tag_name -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or $metadata.draft -ne $false -or $metadata.prerelease -ne $false -or $null -eq $metadata.assets) { throw 'release metadata is not a stable release' }
+  $version = $metadata.tag_name.Substring(1); $tarballName = "iammedved-codex-graft-$version.tgz"; $checksumName = "$tarballName.sha256"
+  $assets = @($metadata.assets); $tarballs = @($assets | Where-Object { $_.name -ceq $tarballName }); $checksums = @($assets | Where-Object { $_.name -ceq $checksumName })
+  if ($tarballs.Count -ne 1 -or $checksums.Count -ne 1) { throw 'release metadata is missing an exact package tuple' }
+  $base = "https://github.com/iammedved/testbytest/releases/download/v$version/"
+  if ($tarballs[0].browser_download_url -cne ($base + $tarballName) -or $checksums[0].browser_download_url -cne ($base + $checksumName)) { throw 'release metadata has an untrusted package URL' }
+  if ($null -eq $checksum) {
+    try { $checksum = (Invoke-WebRequest -UseBasicParsing -Uri $checksums[0].browser_download_url -Headers @{ 'User-Agent'='CodexGraft-release-check' } -TimeoutSec 15 -ErrorAction Stop).Content } catch { throw 'release checksum is unavailable' }
+  }
+  $match = [regex]::Match($checksum, ('^(?<sha>[a-f0-9]{64})[ \t]+' + [regex]::Escape($tarballName) + '[ \t]*(?:\r?\n)?$'))
+  if (-not $match.Success) { throw 'release checksum is malformed' }
+  $state = Get-CodexGraftState $Root
+  if ($null -ne $state) { Assert-CodexGraftStoredPackage $Root $state.current }
+  $currentVersion = if ($null -eq $state) { $null } else { $state.current.version }
+  if ($currentVersion -eq $version -and $state.current.sha256 -cne $match.Groups['sha'].Value) { throw 'release checksum drift for the installed version' }
+  $updateAvailable = if ($null -eq $currentVersion) { $true } else { ([Version]$version).CompareTo([Version]$currentVersion) -gt 0 }
+  return [pscustomobject]@{ action='check'; stateRoot=$Root; currentVersion=$currentVersion; availableVersion=$version; availableSha256=$match.Groups['sha'].Value; updateAvailable=$updateAvailable; requiresApply=$true; message='verified release metadata only; no package download, installation, or Codex activation was performed' }
+}
+
 function Assert-CodexGraftKeys($Value, [string[]]$Keys, [string]$Name) {
   if ($null -eq $Value) { throw "$Name is missing" }
   $actual = @($Value.psobject.Properties | ForEach-Object Name | Sort-Object)
@@ -122,4 +149,4 @@ function Rollback-CodexGraftPackage([string]$Root) {
   $next = [pscustomobject]@{ schemaVersion=1; current=$state.previous; previous=$state.current }; Write-CodexGraftState $Root $next; return $next
 }
 
-Export-ModuleMember -Function Test-CodexGraftVersion,Get-CodexGraftStateRoot,New-CodexGraftPlan,Get-CodexGraftState,Install-CodexGraftPackage,Rollback-CodexGraftPackage
+Export-ModuleMember -Function Test-CodexGraftVersion,Get-CodexGraftStateRoot,New-CodexGraftPlan,Get-CodexGraftReleaseCheck,Get-CodexGraftState,Install-CodexGraftPackage,Rollback-CodexGraftPackage

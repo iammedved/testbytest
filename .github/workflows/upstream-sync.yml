@@ -141,6 +141,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # GitHub PR labels are backed by the Issues API; required for the
+      # mutually-exclusive sync-risk-* label updates below.
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}

@@ -16,12 +16,74 @@ function tarSymlink(name: string, target: string): Buffer {
   return gzipSync(Buffer.concat([header, Buffer.alloc(1024)]));
 }
 
-test('Windows updater check mode is non-mutating and rejects invalid versions', () => {
+function createVerifiedPackage(source: string, version: string): { tgz: string; sha: string } {
+  const packageDir = join(source, 'package'); mkdirSync(join(packageDir, '.codex-plugin'), { recursive: true }); mkdirSync(join(packageDir, 'skills', 'codex-graft'), { recursive: true });
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version }));
+  writeFileSync(join(packageDir, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'codex-graft', version })); writeFileSync(join(packageDir, '.mcp.json'), '{}'); writeFileSync(join(packageDir, 'skills', 'codex-graft', 'SKILL.md'), '# skill');
+  const tgz = join(source, 'package.tgz'); execFileSync('tar.exe', ['-czf', tgz, 'package'], { cwd: source });
+  return { tgz, sha: createHash('sha256').update(readFileSync(tgz)).digest('hex') };
+}
+
+function writeReleaseFixture(root: string, version: string, sha: string): { metadata: string; checksum: string } {
+  const metadata = join(root, 'release.json'); const checksum = join(root, 'release.sha256'); const tarball = `iammedved-codex-graft-${version}.tgz`;
+  writeFileSync(metadata, JSON.stringify({ tag_name: `v${version}`, draft: false, prerelease: false, assets: [
+    { name: tarball, browser_download_url: `https://github.com/iammedved/testbytest/releases/download/v${version}/${tarball}` },
+    { name: `${tarball}.sha256`, browser_download_url: `https://github.com/iammedved/testbytest/releases/download/v${version}/${tarball}.sha256` },
+  ] }));
+  writeFileSync(checksum, `${sha}  ${tarball}\n`); return { metadata, checksum };
+}
+
+test('Windows updater rejects invalid apply input before writing state', () => {
   const root = mkdtempSync(join(tmpdir(), 'graft-win-'));
   const script = join(process.cwd(), 'scripts', 'windows', 'Update-CodexGraft.ps1');
-  const output = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-TestStateRoot', root], { encoding: 'utf8' });
-  assert.match(output, /requires verified PackageFile/i);
+  assert.throws(() => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Apply', '-TestStateRoot', root, '-Version', 'invalid'], { encoding: 'utf8' }), /Apply requires verified PackageFile/i);
   assert.equal(existsSync(join(root, 'state.json')), false);
+});
+
+test('Windows updater check mode verifies an exact release tuple and reports whether it is newer without applying it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'graft-win-check-'));
+  const metadata = join(root, 'release.json'); const checksum = join(root, 'release.sha256');
+  writeFileSync(metadata, JSON.stringify({
+    tag_name: 'v1.2.4', draft: false, prerelease: false,
+    assets: [
+      { name: 'iammedved-codex-graft-1.2.4.tgz', browser_download_url: 'https://github.com/iammedved/testbytest/releases/download/v1.2.4/iammedved-codex-graft-1.2.4.tgz' },
+      { name: 'iammedved-codex-graft-1.2.4.tgz.sha256', browser_download_url: 'https://github.com/iammedved/testbytest/releases/download/v1.2.4/iammedved-codex-graft-1.2.4.tgz.sha256' },
+    ],
+  }));
+  writeFileSync(checksum, `${'a'.repeat(64)}  iammedved-codex-graft-1.2.4.tgz\n`);
+  const script = join(process.cwd(), 'scripts', 'windows', 'Update-CodexGraft.ps1');
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-TestStateRoot', root, '-TestReleaseMetadataFile', metadata, '-TestReleaseChecksumFile', checksum], { encoding: 'utf8' });
+  assert.match(output, /\"action\":\"check\"/); assert.match(output, /\"availableVersion\":\"1\.2\.4\"/); assert.match(output, /\"updateAvailable\":true/);
+  assert.equal(existsSync(join(root, 'state.json')), false);
+});
+
+test('Windows updater check mode fails closed when release metadata is not an exact verified tuple', () => {
+  const root = mkdtempSync(join(tmpdir(), 'graft-win-check-invalid-'));
+  const metadata = join(root, 'release.json'); const checksum = join(root, 'release.sha256');
+  writeFileSync(metadata, JSON.stringify({ tag_name: 'v1.2.4', draft: false, prerelease: false, assets: [] }));
+  writeFileSync(checksum, `${'a'.repeat(64)}  iammedved-codex-graft-1.2.4.tgz\n`);
+  const script = join(process.cwd(), 'scripts', 'windows', 'Update-CodexGraft.ps1');
+  assert.throws(() => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-TestStateRoot', root, '-TestReleaseMetadataFile', metadata, '-TestReleaseChecksumFile', checksum], { encoding: 'utf8' }), /release|asset|metadata/i);
+  assert.equal(existsSync(join(root, 'state.json')), false);
+});
+
+test('Windows updater check rejects checksum drift for an installed same-version release without writing state', () => {
+  const root = mkdtempSync(join(tmpdir(), 'graft-win-drift-')); const source = mkdtempSync(join(tmpdir(), 'graft-package-')); const script = join(process.cwd(), 'scripts', 'windows', 'Update-CodexGraft.ps1');
+  const { tgz, sha } = createVerifiedPackage(source, '1.2.4');
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Apply', '-TestStateRoot', root, '-PackageFile', tgz, '-ExpectedSha256', sha, '-Version', '1.2.4'], { encoding: 'utf8' });
+  const before = readFileSync(join(root, 'state.json'), 'utf8'); const { metadata, checksum } = writeReleaseFixture(root, '1.2.4', 'a'.repeat(64));
+  assert.throws(() => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-TestStateRoot', root, '-TestReleaseMetadataFile', metadata, '-TestReleaseChecksumFile', checksum], { encoding: 'utf8' }), /checksum drift/i);
+  assert.equal(readFileSync(join(root, 'state.json'), 'utf8'), before);
+});
+
+test('Windows updater check rejects a tampered locally stored package without writing state', () => {
+  const root = mkdtempSync(join(tmpdir(), 'graft-win-tampered-')); const source = mkdtempSync(join(tmpdir(), 'graft-package-')); const script = join(process.cwd(), 'scripts', 'windows', 'Update-CodexGraft.ps1');
+  const { tgz, sha } = createVerifiedPackage(source, '1.2.4');
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Apply', '-TestStateRoot', root, '-PackageFile', tgz, '-ExpectedSha256', sha, '-Version', '1.2.4'], { encoding: 'utf8' });
+  const stateFile = join(root, 'state.json'); const before = readFileSync(stateFile, 'utf8'); writeFileSync(join(root, 'packages', '1.2.4', 'package.tgz'), 'tampered');
+  const { metadata, checksum } = writeReleaseFixture(root, '1.2.4', sha);
+  assert.throws(() => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-TestStateRoot', root, '-TestReleaseMetadataFile', metadata, '-TestReleaseChecksumFile', checksum], { encoding: 'utf8' }), /stored package SHA256 mismatch/i);
+  assert.equal(readFileSync(stateFile, 'utf8'), before);
 });
 
 test('Windows updater rejects a production state-root escape before writing state', () => {

@@ -78,6 +78,7 @@ test('upstream workflow is guarded, pinned, verified, and cannot auto-integrate'
   assert.match(text, /npm ci --ignore-scripts/);
   assert.match(text, /git merge --no-ff --no-edit/);
   assert.match(text, /gh pr create --draft/);
+  assert.match(text, /gh pr edit "\$ACTIVE_PR" --add-label "\$RISK_LABEL"/);
   assert.doesNotMatch(text, /^\s*(?:git reset --hard|git rebase|git push[^\n]*--force|gh pr merge|npm publish|gh release create)\b/m);
   for (const sha of text.matchAll(/uses: [^@\s]+@([0-9a-f]{40})/g)) assert.equal(sha[1].length, 40);
 });
@@ -92,6 +93,11 @@ test('release workflow is manual, tags are exact, and publish uses trusted prove
   assert.deepEqual(workflow.jobs['create-github-release'].permissions, { contents: 'write' });
   assert.match(text, /\^v\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$/);
   assert.match(text, /npm publish "\$TGZ" --provenance --access public --ignore-scripts/);
+  assert.match(text, /node scripts\/validate-codex-package\.mjs \./);
+  const packStep = workflow.jobs['prepare-package'].steps.find((step: { id?: string }) => step.id === 'package');
+  assert.match(packStep.run, /package\/scripts\/validate-codex-package\.mjs/);
+  assert.match(text, /readonly VALIDATION_DIR="\$\(mktemp -d\)"/);
+  assert.match(text, /node "\$VALIDATION_DIR\/package\/scripts\/validate-codex-package\.mjs" "\$VALIDATION_DIR\/package"/);
   assert.doesNotMatch(text, /NPM_TOKEN|npm install/);
   for (const sha of text.matchAll(/uses: [^@\s]+@([0-9a-f]{40})/g)) assert.equal(sha[1].length, 40);
 });
@@ -102,5 +108,6 @@ test('CI keeps the Windows and Linux Node 20 matrix while adding package checks'
   assert.deepEqual(workflow.jobs.test.strategy.matrix.os, ['ubuntu-latest', 'windows-latest']);
   assert.equal(workflow.jobs.test.steps.find((step: { name: string }) => step.name === 'Setup Node.js').with['node-version'], '20');
   assert.match(text, /npm audit --audit-level=high/);
+  assert.match(text, /npm ci --ignore-scripts/);
   assert.match(text, /test\/plugin\.test\.ts/);
 });

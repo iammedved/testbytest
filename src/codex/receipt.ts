@@ -54,3 +54,18 @@ export function buildContextReceipt(input: ContextReceiptInput) {
 export function buildErrorReceipt(root: string, tool: ReceiptTool, freshness: GraphFreshness, text: string) {
   return buildContextReceipt({ tool, repositoryRoot: root, freshness, evidence: { selected: 0, returned: 0, omitted: 0 }, truncation: { applied: false, reason: "none" }, baselineCharacters: 0, outputText: text });
 }
+
+/**
+ * A repository-independent receipt for the MCP configuration failure that happens
+ * before a root can be selected. It deliberately has no path-derived identity.
+ */
+export function buildUnconfiguredReceipt(tool: ReceiptTool, text: string) {
+  if (!TOOLS.has(tool)) throw new TypeError("receipt contains an invalid tool");
+  const output = codePoints(text);
+  return {
+    schemaVersion: 1 as const, tool, repository: { identity: "unavailable" as const }, graph: { freshness: "missing" as const },
+    evidence: { selected: 0, returned: 0, omitted: 0 }, truncation: { applied: false, reason: "none" as const },
+    characters: { unit: "unicode_code_points" as const, baseline: 0, output },
+    tokens: { unit: "estimated_from_characters_div_4" as const, baseline: 0, output: Math.ceil(output / 4), delta: 0 },
+  };
+}

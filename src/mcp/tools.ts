@@ -26,7 +26,7 @@ import {
 import type { NodeV1 } from '../graph/types.js';
 import { codexContext, validateContextArgs } from '../codex/context.js';
 import { codexImpact, validateImpactArgs } from '../codex/impact.js';
-import { buildErrorReceipt } from '../codex/receipt.js';
+import { buildErrorReceipt, buildUnconfiguredReceipt } from '../codex/receipt.js';
 
 export interface ToolDef {
   name: string;
@@ -237,8 +237,9 @@ export async function callTool(
   args: Record<string, unknown>,
   dirOverride?: string,
 ): Promise<ToolResult> {
+  const canonicalName = canonicalToolName(requestedName);
   try {
-    const name = canonicalToolName(requestedName);
+    const name = canonicalName;
     const ws = readWorkspace(root, dirOverride);
     // Freshness first: an answer that cites file:line has to be about the code as
     // it is right now, including edits nobody has committed (or even saved through
@@ -262,7 +263,11 @@ export async function callTool(
     const res = fed ?? (await callSingleTool(root, name, args, dirOverride));
     return note ? { ...res, text: `${note}\n${res.text}` } : res;
   } catch (err) {
-    return { text: err instanceof Error ? err.message : String(err), isError: true };
+    const text = err instanceof Error ? err.message : String(err);
+    if (canonicalName === 'graft_codex_context' || canonicalName === 'graft_codex_impact') {
+      return { text, isError: true, structuredContent: buildUnconfiguredReceipt(canonicalName, text) };
+    }
+    return { text, isError: true };
   }
 }
 

@@ -48,6 +48,42 @@ async function rpc(messages: object[], dir: string, expected: number): Promise<a
   return responses;
 }
 
+test('rootless Codex tools return configuration receipts over stdio', async () => {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, GRAFT_ROOT: '' },
+  });
+  const messages: any[] = [];
+  let buffer = '';
+  child.stdout.on('data', (chunk) => {
+    buffer += String(chunk);
+    for (let end; (end = buffer.indexOf('\n')) >= 0;) {
+      const line = buffer.slice(0, end).trim();
+      buffer = buffer.slice(end + 1);
+      if (line) messages.push(JSON.parse(line));
+    }
+  });
+  const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
+  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } });
+  send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'graft_codex_context', arguments: { query: 'authentication' } } });
+  send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'graft_codex_impact', arguments: { target: 'authenticate' } } });
+  const deadline = Date.now() + 3000;
+  while (messages.filter((message) => message.id === 2 || message.id === 3).length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    for (const id of [2, 3]) {
+      const result = messages.find((message) => message.id === id)?.result;
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent.schemaVersion, 1);
+      assert.equal(result.structuredContent.repository.identity, 'unavailable');
+      assert.equal(result.structuredContent.graph.freshness, 'missing');
+      assert.equal(JSON.stringify(result.structuredContent).includes('graft-mcp'), false);
+    }
+  } finally {
+    child.kill();
+    await once(child, 'exit').catch(() => {});
+  }
+});
+
 test('initialize → tools/list → tools/call round-trip', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'graft-mcpsrv-'));
   const rs = await rpc(

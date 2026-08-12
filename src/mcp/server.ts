@@ -6,6 +6,9 @@ import { createInterface } from 'node:readline';
 import { TOOLS, callTool, type ToolResult } from './tools.js';
 import { mcpInstructions } from './instructions.js';
 import { resolveMcpRoot } from './root.js';
+import { buildUnconfiguredReceipt, type ReceiptTool } from '../codex/receipt.js';
+
+const CODEX_RECEIPT_TOOLS = new Set<ReceiptTool>(['graft_codex_context', 'graft_codex_impact']);
 
 function send(msg: object): void {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
@@ -95,7 +98,12 @@ export function startMcpServer(explicitRoot?: string, dirOverride?: string, vers
         // graph/refresh.ts). `callTool` absorbs its own errors, so the only thing
         // that can reject here is a bug — surface it as a JSON-RPC error rather
         // than an unhandled rejection that kills the server.
-        if (!root) { reply(id, toolCallResponse({ text: 'no valid MCP repository root is configured', isError: true })); return; }
+        if (!root) {
+          const text = 'no valid MCP repository root is configured';
+          const tool = CODEX_RECEIPT_TOOLS.has(name as ReceiptTool) ? name as ReceiptTool : undefined;
+          reply(id, toolCallResponse({ text, isError: true, ...(tool ? { structuredContent: buildUnconfiguredReceipt(tool, text) } : {}) }));
+          return;
+        }
         callTool(root, name, args, dirOverride).then(
           (r) => reply(id, toolCallResponse(r)),
           (err) => replyError(id, -32603, err instanceof Error ? err.message : String(err)),

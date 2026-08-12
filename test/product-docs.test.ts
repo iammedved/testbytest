@@ -40,3 +40,25 @@ test("product documentation states the supported Codex installation and operatin
   assert.match(all, /target repository.*graft|graft.*target repository/i);
   assert.doesNotMatch(all, /CODEX_GRAFT_EXTERNAL_CACHE=1/);
 });
+
+test("README keeps the community Codex plugin as the only executable installation path", () => {
+  const readme = read("README.md");
+
+  assert.match(readme, /codex plugin add codex-graft@codex-graft-community/);
+  assert.match(readme, /## Upstream historical material \(non-operational\)/);
+  assert.match(readme, /not installation or operating instructions for this fork/i);
+  assert.doesNotMatch(readme, /^\s*(?:npx\s+[^\n]*|npm\s+install\s+-g\s+[^\n]*)@nanonets\/graft/im);
+  assert.doesNotMatch(readme, /^\s*graft init\b/im);
+  assert.doesNotMatch(readme, /Where a CLI agent supports user-level `hooks\.json`/i);
+});
+
+test("README development setup uses the community fork and reviewable install commands", () => {
+  const readme = read("README.md");
+  const development = readme.slice(readme.indexOf("## Development"));
+
+  assert.match(development, /git clone https:\/\/github\.com\/iammedved\/testbytest\.git codex-graft-community/);
+  assert.match(development, /npm\.cmd ci --ignore-scripts/);
+  assert.match(development, /npm\.cmd run build/);
+  assert.doesNotMatch(development, /NanoNets\/context-graph-engine/);
+  assert.doesNotMatch(development, /^npm install$/m);
+});

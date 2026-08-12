@@ -2,13 +2,17 @@
 param(
   [switch]$Apply, [switch]$Rollback, [string]$PackageFile, [string]$ExpectedSha256,
   [string]$Version, [string]$TestStateRoot, [switch]$AllowTestStateRoot,
-  [switch]$ActivateCodex, [string]$CodexPath
+  [switch]$ActivateCodex, [string]$CodexPath, [string]$TestReleaseMetadataFile,
+  [string]$TestReleaseChecksumFile
 )
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'CodexGraft.Updater.psm1') -Force
 $root = Get-CodexGraftStateRoot $TestStateRoot $AllowTestStateRoot
 $plan = New-CodexGraftPlan $TestStateRoot $AllowTestStateRoot
-if (-not $Apply -or $WhatIfPreference) { $plan | ConvertTo-Json -Compress; exit 0 }
+if (-not $Apply -or $WhatIfPreference) {
+  Get-CodexGraftReleaseCheck $root $TestReleaseMetadataFile $TestReleaseChecksumFile | ConvertTo-Json -Compress
+  exit 0
+}
 if (-not $PSCmdlet.ShouldProcess($root, $(if ($Rollback) { 'rollback verified package' } else { 'install verified package' }))) { exit 0 }
 if ($Rollback) {
   if ($PackageFile -or $ExpectedSha256 -or $Version) { throw 'Rollback does not accept PackageFile, ExpectedSha256, or Version' }
