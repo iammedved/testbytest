@@ -394,7 +394,8 @@ program
   .argument(...DIR_ARG)
   .action(async (dirArg: string | undefined) => {
     // MCP must never silently bind to the plugin process cwd.
-    const dir = dirArg === undefined ? undefined : resolve(dirArg);
+    const { resolveMcpRoot } = await import("./mcp/root.js");
+    const dir = dirArg === undefined ? undefined : resolveMcpRoot(dirArg) ?? "";
     const { startMcpServer } = await import("./mcp/server.js");
     const globalOpts = program.opts<{ dir?: string }>();
     startMcpServer(dir, globalOpts.dir, currentVersion);

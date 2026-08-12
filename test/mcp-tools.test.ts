@@ -87,6 +87,12 @@ test('TOOLS lists the six tools with schemas', async () => {
     assert.ok(t.description.length > 0);
     assert.equal((t.inputSchema as { type: string }).type, 'object');
   }
+  for (const name of ['graft_codex_context', 'graft_codex_impact']) {
+    const schema = TOOLS.find((t) => t.name === name)!.inputSchema as { additionalProperties?: boolean; properties: Record<string, { minimum?: number; maximum?: number; default?: number }> };
+    assert.equal(schema.additionalProperties, false);
+    assert.equal(schema.properties.max_chars.minimum, 1000);
+    assert.equal(schema.properties.max_chars.maximum, 12000);
+  }
   // graft_trace_calls absorbed callees (direction) and blast radius (depth) — the
   // schema must document both flags.
   const callers = TOOLS.find((t) => t.name === 'graft_trace_calls')!;

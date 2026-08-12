@@ -6,10 +6,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { toolCallResponse } from '../src/mcp/server.js';
+import { resolveMcpRoot } from '../src/mcp/root.js';
+import { pathToFileURL } from 'node:url';
 
 test('MCP response preserves legacy shape unless structuredContent is defined', () => {
   assert.deepEqual(toolCallResponse({ text: 'legacy', isError: false }), { content: [{ type: 'text', text: 'legacy' }], isError: false });
   assert.deepEqual(toolCallResponse({ text: 'next', isError: false, structuredContent: { receipt: 1 } }), { content: [{ type: 'text', text: 'next' }], isError: false, structuredContent: { receipt: 1 } });
+});
+
+test('MCP root accepts local native absolute paths and rejects relative or hostile input', () => {
+  const root = mkdtempSync(join(tmpdir(), 'graft-root-'));
+  assert.equal(resolveMcpRoot(root), root);
+  assert.equal(resolveMcpRoot(pathToFileURL(root).href), root);
+  assert.equal(resolveMcpRoot('relative/path'), null);
+  assert.equal(resolveMcpRoot('file:///tmp/%2fescape'), null);
+  assert.equal(resolveMcpRoot('C:/not-a-real-directory'), null);
 });
 
 async function rpc(messages: object[], dir: string, expected: number): Promise<any[]> {
@@ -92,4 +103,24 @@ test('unknown method returns -32601', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'graft-mcpsrv2-'));
   const rs = await rpc([{ jsonrpc: '2.0', id: 9, method: 'resources/list' }], dir, 1);
   assert.equal(rs[0].error.code, -32601);
+});
+
+test('roots/list starts only after initialized and each list_changed gets a newer request id', async () => {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const messages: any[] = []; let buffer = '';
+  child.stdout.on('data', (chunk) => {
+    buffer += String(chunk);
+    for (let end; (end = buffer.indexOf('\n')) >= 0;) { const line = buffer.slice(0, end).trim(); buffer = buffer.slice(end + 1); if (line) messages.push(JSON.parse(line)); }
+  });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: { roots: {} }, clientInfo: { name: 't', version: '0' } } }) + '\n');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(messages.some((m) => m.method === 'roots/list'), false, 'must not request roots before initialized');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'roots/list_changed' }) + '\n');
+  const deadline = Date.now() + 3000;
+  while (messages.filter((m) => m.method === 'roots/list').length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+  const ids = messages.filter((m) => m.method === 'roots/list').map((m) => m.id);
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  child.kill(); await once(child, 'exit').catch(() => {});
 });

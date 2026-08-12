@@ -34,8 +34,17 @@ export function toolCallResponse(r: ToolResult): object {
  * lookup misses. The caller already knows it.
  */
 export function startMcpServer(explicitRoot?: string, dirOverride?: string, version = '0'): void {
-  let root = explicitRoot ?? resolveMcpRoot(process.env.GRAFT_ROOT);
+  // Explicit CLI input is authoritative.  An invalid explicit path is a soft
+  // no-root state; it must never fall through to env or process.cwd().
+  const fixedRoot = explicitRoot !== undefined;
+  let root = fixedRoot ? resolveMcpRoot(explicitRoot) : resolveMcpRoot(process.env.GRAFT_ROOT);
   let rootsNegotiated = false;
+  let rootsGeneration = 0;
+  const requestRoots = (): void => {
+    if (fixedRoot || !rootsNegotiated) return;
+    const generation = ++rootsGeneration;
+    send({ jsonrpc: '2.0', id: `graft-roots-${generation}`, method: 'roots/list', params: {} });
+  };
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     const text = line.trim();
@@ -62,10 +71,11 @@ export function startMcpServer(explicitRoot?: string, dirOverride?: string, vers
         return;
       case 'notifications/initialized':
         // A roots-capable host may now supply roots/list; never request before initialization.
-        if (!explicitRoot && rootsNegotiated) send({ jsonrpc: '2.0', id: 'graft-roots', method: 'roots/list', params: {} });
+        requestRoots();
         return;
       case 'roots/list_changed':
-        if (!explicitRoot && rootsNegotiated) send({ jsonrpc: '2.0', id: 'graft-roots', method: 'roots/list', params: {} });
+      case 'notifications/roots/list_changed':
+        requestRoots();
         return;
       case 'notifications/cancelled':
         return; // notifications get no response
@@ -93,7 +103,11 @@ export function startMcpServer(explicitRoot?: string, dirOverride?: string, vers
         return;
       }
       default:
-        if (!method && id === 'graft-roots' && !explicitRoot) {
+        if (!method && typeof id === 'string' && /^graft-roots-(\d+)$/.test(id) && !fixedRoot) {
+          const generation = Number(id.slice('graft-roots-'.length));
+          // Hosts may answer after a later list_changed.  A stale or malformed
+          // response is ignored so the last known-good root stays usable.
+          if (generation !== rootsGeneration) return;
           const roots = msg.result?.roots ?? [];
           for (const item of roots) { const next = resolveMcpRoot(item.uri); if (next) { root = next; break; } }
           return;

@@ -124,8 +124,8 @@ export const TOOLS: ToolDef[] = [
       },
     },
   },
-  { name: 'graft_codex_context', description: 'Bounded Codex-oriented context pack with an honest receipt.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' }, limit: { type: 'number' }, max_chars: { type: 'number' } }, required: ['query'] } },
-  { name: 'graft_codex_impact', description: 'Bounded inbound/outbound dependency impact with an honest receipt.', inputSchema: { type: 'object', properties: { target: { type: 'string' }, direction: { type: 'string', enum: ['in', 'out'] }, depth: { type: 'number' }, limit: { type: 'number' }, max_chars: { type: 'number' }, scope: { type: 'string' } }, required: ['target'] } },
+  { name: 'graft_codex_context', description: 'Bounded Codex-oriented context pack with an honest receipt.', inputSchema: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', minLength: 1, maxLength: 240 }, scope: { type: 'string', minLength: 1, maxLength: 240 }, limit: { type: 'integer', minimum: 1, maximum: 12, default: 6 }, max_chars: { type: 'integer', minimum: 1000, maximum: 12000, default: 6000 } }, required: ['query'] } },
+  { name: 'graft_codex_impact', description: 'Bounded inbound/outbound dependency impact with an honest receipt.', inputSchema: { type: 'object', additionalProperties: false, properties: { target: { type: 'string', minLength: 1, maxLength: 512 }, direction: { type: 'string', enum: ['in', 'out'], default: 'in' }, depth: { type: 'integer', minimum: 1, maximum: 4, default: 2 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 40 }, max_chars: { type: 'integer', minimum: 1000, maximum: 12000, default: 6000 }, scope: { type: 'string', minLength: 1, maxLength: 240 } }, required: ['target'] } },
 ];
 
 /** Render every resolved match's header + edge report (or the loud zero-edge
@@ -250,11 +250,11 @@ export async function callTool(
       note = refreshNote(r);
       if (name === 'graft_codex_context') {
         const parsed = validateContextArgs(args); if ('error' in parsed) return { text: parsed.error, isError: true };
-        const result = codexContext(root, parsed, r.status); return note ? { ...result, text: `${note}\n${result.text}` } : result;
+        return codexContext(root, parsed, r.status, note ? `${note}\n` : "");
       }
       if (name === 'graft_codex_impact') {
         const parsed = validateImpactArgs(args); if ('error' in parsed) return { text: parsed.error, isError: true };
-        const result = codexImpact(root, parsed, r.status); return note ? { ...result, text: `${note}\n${result.text}` } : result;
+        return codexImpact(root, parsed, r.status, note ? `${note}\n` : "");
       }
     }
     const fed = ws ? await callWorkspaceTool(root, dirOverride, name, args) : null;
