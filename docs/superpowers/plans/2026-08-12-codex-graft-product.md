@@ -50,12 +50,12 @@
 
 ### Task 3: Add admission policy and versioned context receipts
 
-**Files:** new `src/graph/admission.ts`, `src/codex/receipt.ts`, `test/graph-admission.test.ts`, `test/codex-receipt.test.ts`; modify `src/graph/source-files.ts`, `src/graph/fingerprint.ts`, `src/mcp/tools.ts`, `src/mcp/server.ts`, `test/mcp-tools.test.ts`, `test/mcp-server.test.ts`.
+**Files:** new `src/graph/admission.ts`, `src/codex/receipt.ts`, `test/graph-admission.test.ts`, `test/codex-receipt.test.ts`; modify `src/util/state.ts`, `src/graph/source-files.ts`, `src/graph/fingerprint.ts`, `src/graph/refresh.ts`, `src/mcp/tools.ts`, `src/mcp/server.ts`, `test/util-state.test.ts`, `test/graph-incremental.test.ts`, `test/graph-refresh.test.ts`, `test/mcp-tools.test.ts`, `test/mcp-server.test.ts`.
 
 1. Add failing abuse and contract tests for tracked secret-like paths, generated paths below the size cap, normal sources, explicit deny extensions, traversal attempts, deterministic receipts, no source text/username, freshness states, truncation, and honest estimated units.
 2. Run the focused tests and confirm missing modules/tools fail.
-3. Implement a pure `AdmissionDecision` API and apply it during source selection so build and fingerprint use the identical set. Support a small explicit configuration format without evaluating code or unrestricted globs.
-4. Add a versioned receipt builder. Attach receipts only to new Codex tool responses so upstream schemas and output remain compatible.
+3. Implement a pure `AdmissionDecision` API and apply it during source selection so build and fingerprint use the identical set. Extend the existing local `.graft/config.json` only with bounded literal `allowPaths`, `denyPaths`, and `denyExtensions`; do not allow regex, globs, code evaluation, traversal, or overriding hard secret denies. Invalid admission configuration fails closed without replacing the file.
+4. Add a deterministic versioned receipt builder with no timestamp or absolute path. Measure receipt character counts as Unicode code points supplied by the later Codex tools, keep graph `NodeV1.chars` out of the receipt contract, and label token values explicitly as estimates. Add a typed refresh status and dormant optional `structuredContent` plumbing; the six upstream tools and their response bytes remain unchanged, and only Task 4's new tools will attach receipts.
 5. Run focused tests, graph/fingerprint/refresh tests, build, and full suite.
 6. Commit as `feat(safety): add admission policy and context receipts`.
 
