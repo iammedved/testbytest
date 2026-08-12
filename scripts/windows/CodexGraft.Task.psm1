@@ -16,10 +16,19 @@ function Test-CodexGraftOwnedTaskXml([string]$Xml, [string]$UpdaterPath) {
   try { [xml]$doc=$Xml } catch { return $false }
   $n=$doc.DocumentElement; if ($null -eq $n) { return $false }
   $ns=New-Object Xml.XmlNamespaceManager($doc.NameTable); $ns.AddNamespace('t',$n.NamespaceURI)
-  $author=$doc.SelectSingleNode('//t:RegistrationInfo/t:Author',$ns); $uri=$doc.SelectSingleNode('//t:RegistrationInfo/t:URI',$ns); $cmd=$doc.SelectSingleNode('//t:Actions/t:Exec/t:Command',$ns); $arg=$doc.SelectSingleNode('//t:Actions/t:Exec/t:Arguments',$ns)
-  if ($null -eq $author -or $null -eq $uri -or $null -eq $cmd -or $null -eq $arg) { return $false }
-  $expected='-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + [IO.Path]::GetFullPath($UpdaterPath) + '"'
-  return $author.InnerText -eq 'CodexGraft' -and $uri.InnerText -eq '\CodexGraft\CodexGraft-Check' -and $cmd.InnerText -eq 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -and $arg.InnerText -eq $expected
+  $value = { param([string]$Path) $nodes=$doc.SelectNodes($Path,$ns); if ($nodes.Count -ne 1) { return $null }; return $nodes[0].InnerText }
+  $expectedPath=[IO.Path]::GetFullPath($UpdaterPath); $expectedArgs='-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $expectedPath + '"'
+  $checks = @(
+    @('//t:RegistrationInfo/t:Author','CodexGraft'), @('//t:RegistrationInfo/t:URI','\CodexGraft\CodexGraft-Check'),
+    @('//t:Principals/t:Principal/t:UserId',(Get-CodexGraftTaskIdentity)), @('//t:Principals/t:Principal/t:LogonType','InteractiveToken'),
+    @('//t:Principals/t:Principal/t:RunLevel','LeastPrivilege'), @('//t:Triggers/t:TimeTrigger/t:Repetition/t:Interval','PT72H'),
+    @('//t:Settings/t:StartWhenAvailable','true'), @('//t:Settings/t:MultipleInstancesPolicy','IgnoreNew'),
+    @('//t:Settings/t:ExecutionTimeLimit','PT30M'), @('//t:Actions/t:Exec/t:Command','C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'),
+    @('//t:Actions/t:Exec/t:Arguments',$expectedArgs), @('//t:Actions/t:Exec/t:WorkingDirectory',(Split-Path -Parent $expectedPath))
+  )
+  if ($doc.SelectNodes('//t:Principals/t:Principal',$ns).Count -ne 1 -or $doc.SelectNodes('//t:Triggers/*',$ns).Count -ne 1 -or $doc.SelectNodes('//t:Actions/*',$ns).Count -ne 1) { return $false }
+  foreach ($check in $checks) { if ((& $value $check[0]) -cne $check[1]) { return $false } }
+  return $true
 }
 function Get-CodexGraftTestTaskFile([string]$Store) {
   if (-not (Test-CodexGraftTaskTempPath $Store)) { throw 'TestTaskStore must be contained by the OS temporary directory' }

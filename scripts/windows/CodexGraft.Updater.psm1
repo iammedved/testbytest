@@ -69,6 +69,10 @@ function Assert-CodexGraftArchive([string]$Tar, [string]$PackageFile) {
   foreach ($entry in $entries) {
     if ([string]::IsNullOrWhiteSpace($entry) -or $entry.Contains([char]0) -or $entry.Contains('\') -or $entry.StartsWith('/') -or $entry -match '^[A-Za-z]:' -or $entry -match '(^|/)\.\.?(/|$)') { throw 'package archive contains an unsafe path' }
   }
+  $details = @(& $Tar '-tvf' $PackageFile); if ($LASTEXITCODE -ne 0 -or $details.Count -ne $entries.Count) { throw 'package archive metadata cannot be validated' }
+  foreach ($detail in $details) {
+    if ($detail -notmatch '^[-d][rwxStTs-]{9}\s' -or $detail -match '\s(?:->|link to)\s') { throw 'package archive contains an unsafe entry type or link' }
+  }
 }
 
 function Assert-CodexGraftExtracted([string]$Directory, [string]$Version) {
@@ -101,7 +105,7 @@ function Install-CodexGraftPackage([string]$Root, [string]$PackageFile, [string]
     $stage = Join-Path $Root ('.staging-' + [guid]::NewGuid().ToString('N'))
     try {
       New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
-      & $tar '-xf' $PackageFile '-C' $stage; if ($LASTEXITCODE -ne 0) { throw 'package archive cannot be extracted' }
+      & $tar '--no-same-owner' '--no-same-permissions' '-xf' $PackageFile '-C' $stage; if ($LASTEXITCODE -ne 0) { throw 'package archive cannot be extracted' }
       Assert-CodexGraftExtracted $stage $Version
       Copy-Item -LiteralPath $PackageFile -Destination (Join-Path $stage 'package.tgz') -ErrorAction Stop
       Move-Item -LiteralPath $stage -Destination $destination -ErrorAction Stop
