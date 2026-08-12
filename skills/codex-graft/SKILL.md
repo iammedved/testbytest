@@ -26,7 +26,7 @@ Freshness is not completeness: a fresh graph can still omit dynamic edges, refle
 
 ## Boundaries and receipts
 
-- Use the external cache; do not write graph artifacts into tracked source without explicit approval.
+- Use the target repository's ignored `graft/` cache; do not commit graph artifacts. `--dir` is an explicit standalone CLI override and the plugin does not expose it currently.
 - No hooks, no deep mode, and no network by default. Deep enrichment requires explicit user choice and provider setup.
 - Keep requests bounded: ask for the smallest scope, depth, result count, and source excerpts that answer the question.
 - Treat receipts as estimates: measured characters and estimated tokens are not actual usage, provider usage, or guaranteed savings.

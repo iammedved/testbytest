@@ -1,0 +1,34 @@
+# Codex App operation
+
+## Select a repository deliberately
+
+Read the target repository's rules before using graph results or changing code. The plugin never treats its process current directory as a target repository. Its MCP server chooses a root in this order:
+
+1. an explicit `graft mcp <absolute-repository-path>` CLI argument;
+2. the first valid local `file:` workspace root supplied by a Codex host through MCP roots after initialization;
+3. an explicitly forwarded, valid absolute `GRAFT_ROOT` directory.
+
+If the host does not support MCP roots and `GRAFT_ROOT` is not provided, tools return a root-configuration error. `GRAFT_ROOT` is an environment fallback, not a request to guess from the current directory.
+
+For a multi-repository workspace, the six compatible upstream tools can federate their existing workspace behavior. The new `graft_codex_context` and `graft_codex_impact` tools refuse an unscoped request: pass an exact child scope such as `api/src`. This keeps child repositories separate rather than creating a misleading combined graph.
+
+## Tools and bounds
+
+The compatible upstream tools are `graft_find_code` (default `limit: 5`), `graft_file_api`, `graft_check_freshness`, `graft_trace_calls` (default inbound direction and `depth: 1`), `graft_find_all`, and `graft_repo_map` (default `max_dirs: 16`). They remain available as `graft` engine tools.
+
+The Codex additions are bounded:
+
+| Tool | Default | Hard cap |
+| --- | --- | --- |
+| `graft_codex_context` | `limit: 6`, `max_chars: 6000` | 12 evidence blocks, 12000 Unicode code points |
+| `graft_codex_impact` | inbound, `depth: 2`, `limit: 40`, `max_chars: 6000` | depth 4, 100 hits, 12000 Unicode code points |
+
+Both additions return a versioned receipt: opaque normalized repository identity, graph freshness, selected/returned/omitted evidence counts, truncation reason, measured Unicode code points, and token values **estimated from characters divided by four**. These are not provider usage, billing, actual tokens, or guaranteed savings.
+
+Freshness is not completeness. A fresh graph can omit dynamic dispatch, reflection, runtime-generated code, CSS or documentation relationships, and unsupported languages. Inspect source directly, use `rg` for unindexed material, confirm generators rather than generated output, and run the relevant typecheck and tests before relying on impact for a critical change.
+
+## Build and privacy boundary
+
+Run `graft build` in the selected repository to create its compatible ignored `graft/` cache. It is local/offline structural analysis by default. `graft build --deep` is explicit and may contact the configured provider and incur cost. No hooks are enabled by product default.
+
+Both the installed MCP plugin and standalone CLI currently use the ignored `graft/` cache in the target repository. `.graft/config.json` is ignored local configuration. `--dir` is an explicit standalone-CLI override; the MCP plugin does not expose a graph-directory override. An external LocalAppData/XDG cache is planned but not enabled. Never put credentials in prompts, receipts, or `.graft/config.json`.

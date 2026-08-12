@@ -1,3 +1,34 @@
+# Graft Bridge for Codex — Community
+
+This is an unofficial community fork of [NanoNets/Graft](https://github.com/NanoNets/Graft). It keeps the compatible `graft` and `codex-graft` binaries while adding a Codex plugin. It is not affiliated with or endorsed by OpenAI or NanoNets. The Codex product guidance below supersedes historical upstream-oriented material later in this README.
+
+## Codex quick start (Windows PowerShell 5.1)
+
+Use a local clone as the marketplace root. Node.js 20 or newer is required. The MCP entrypoint is `dist/cli.js`, so build before adding the plugin. `npm.cmd ci --ignore-scripts` prevents lifecycle scripts during dependency installation; `npm.cmd run build` is the explicit, reviewable build step for the required native dependencies and TypeScript output.
+
+```powershell
+git clone https://github.com/iammedved/testbytest.git codex-graft-community
+Set-Location .\codex-graft-community
+npm.cmd ci --ignore-scripts
+npm.cmd run build
+codex plugin marketplace add (Get-Location).Path
+codex plugin add codex-graft@codex-graft-community
+```
+
+Start a new Codex task/thread after adding or updating the plugin. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `codex plugin add codex-graft@codex-graft-community`. Do not edit Codex configuration or plugin-cache files directly.
+
+In a target repository, build only the local structural graph:
+
+```powershell
+Set-Location D:\path\to\target-repository
+graft build
+graft check
+```
+
+Structural mode is local and offline by default. `graft build --deep` is an explicit provider/network/cost choice and requires provider configuration; it is never enabled by the plugin. The plugin installs no hooks and does not change repository rule files. See [Codex App use](docs/CODEX_APP.md), [Windows lifecycle](docs/WINDOWS_UPDATES.md), [architecture](docs/ARCHITECTURE.md), and [threat model](docs/THREAT_MODEL.md).
+
+> Current limitation: both the plugin and standalone CLI write the compatible ignored `graft/` cache in the target repository by default. `.graft/config.json` is ignored local configuration. `--dir` is an explicit standalone-CLI override; the plugin does not expose it. An external LocalAppData/XDG cache is planned but not enabled.
+
 <div align="center">
 
 <img src="assets/graft-hero.png" alt="Graft — open-source context layer for large codebases" width="100%"/>

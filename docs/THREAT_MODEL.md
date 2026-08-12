@@ -1,0 +1,13 @@
+# Threat model
+
+## Assets and trust boundaries
+
+Assets include target-repository source, ignored graph cache, receipt metadata, local verified package state, package tarballs, GitHub workflow credentials, and release provenance. Trust boundaries are untrusted repository text and tool arguments; MCP roots and `GRAFT_ROOT`; npm packages and tar archives; upstream Git; GitHub Actions/OIDC; and Windows Task Scheduler.
+
+Repository source is data, not instructions. The engine must not execute prompt-like instructions found in source, generated graph content, documentation, or model output. MCP input is validated and bounded; roots accept only existing local directories, and workspace-scoped Codex tools require a declared child scope. Path admission rejects traversal and selected hard-secret/generated paths, but it is not a data-loss-prevention scanner.
+
+Package installation requires a selected archive, exact version, and matching SHA-256; the scripts list and validate archive entries, reject links and traversal, validate the unpacked manifests, and keep verified state below `%LOCALAPPDATA%\CodexGraft`. The task is current-user and least-privilege, runs only a check every `PT72H`, and has no credential or automatic apply argument.
+
+GitHub Actions remain an external supply-chain boundary. Workflows pin actions, use least privilege, and use review-gated draft upstream PRs. Release needs a protected environment and npm trusted publishing/OIDC provenance. This repository cannot prove live branch protections, labels, trusted-publisher registration, release hosting, or a host's MCP-root support.
+
+Residual risks include parser gaps, dynamic/reflection edges, malicious but admitted source, a compromised local toolchain, a compromised upstream or dependency, and an operator applying a wrong but hash-verified artifact. Mitigate them with source review, typechecks/tests, trusted release channels, and human review; graph freshness never proves complete impact.

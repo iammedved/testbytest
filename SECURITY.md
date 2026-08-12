@@ -1,18 +1,11 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-Graft is pre-1.0 and ships continuously from `main`. Security fixes are made against
-the latest published npm release (`@nanonets/graft`); older versions are not
-separately patched.
+**Graft Bridge for Codex — Community** supports the current `0.1.x` community release line. Security fixes target the latest community release; older versions are not separately patched. This is an unofficial fork of NanoNets/Graft and is not affiliated with or endorsed by OpenAI or NanoNets.
 
-## Reporting a Vulnerability
+Report a vulnerability in the Codex bridge, plugin, Windows lifecycle scripts, packaging, or this repository's automation to this repository's **GitHub private security advisory** channel. Do not include secrets, API keys, package archives containing credentials, or private target-repository content. If private advisories are unavailable, open a minimal GitHub issue requesting a private contact channel; do not disclose exploit details publicly.
 
-Please do not open a public GitHub issue for security vulnerabilities.
+For a vulnerability that is demonstrably in the upstream engine and also affects this fork, report it to both this repository and [NanoNets/Graft security advisories](https://github.com/NanoNets/Graft/security/advisories/new), making clear which revision is affected. Upstream maintainers decide their own support policy; this repository does not promise their response time.
 
-Report vulnerabilities privately via
-[GitHub Security Advisories](https://github.com/NanoNets/Graft/security/advisories/new),
-or email shrish@nanonets.com.
-
-We'll acknowledge your report within 3 business days and aim to ship a fix or
-mitigation within 30 days, depending on severity.
+We will acknowledge a report, assess scope, and publish a remediation or mitigation when safe. There is no guaranteed response or release deadline.

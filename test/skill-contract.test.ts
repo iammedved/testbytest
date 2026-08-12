@@ -24,7 +24,9 @@ test('skill establishes graph-first evidence and bounded receipts', () => {
 test('skill has exact safe fallbacks and no implicit network or hooks', () => {
   for (const required of ['dynamic', 'reflection', 'generated', 'CSS', 'docs', 'unsupported language', 'rg'])
     assert.match(skill, new RegExp(required, 'i'));
-  assert.match(skill, /external cache/i);
+  assert.match(skill, /target repository[^.]*ignored[^.]*graft/i);
+  assert.match(skill, /--dir[^.]*standalone CLI/i);
+  assert.doesNotMatch(skill, /external cache/i);
   assert.match(skill, /no hooks/i);
   assert.match(skill, /no deep/i);
   assert.match(skill, /no network/i);
