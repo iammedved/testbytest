@@ -63,13 +63,14 @@
 
 ### Task 4: Add bounded Codex context and impact tools
 
-**Files:** new `src/codex/context.ts`, `src/codex/impact.ts`, `test/codex-context.test.ts`, `test/codex-impact.test.ts`; modify `src/mcp/tools.ts`, `src/mcp/instructions.ts`, `src/cli.ts`, `src/index.ts`, `test/mcp-tools.test.ts`, `test/mcp-server.test.ts`.
+**Files:** new `src/codex/context.ts`, `src/codex/impact.ts`, `src/mcp/root.ts`, `test/codex-context.test.ts`, `test/codex-impact.test.ts`; modify `.mcp.json`, `src/mcp/tools.ts`, `src/mcp/server.ts`, `src/mcp/instructions.ts`, `src/cli.ts`, `src/index.ts`, `test/plugin.test.ts`, `test/mcp-tools.test.ts`, `test/mcp-server.test.ts`.
 
 1. Specify failing tests for `graft_codex_context` and `graft_codex_impact`: schemas, bounds, deterministic ordering, workspace behavior, invalid scope/depth, clipping/truncation, receipts, and preservation of upstream tools/aliases.
 2. Run the focused tests and confirm the new tools are absent.
-3. Compose existing repo map, ask, symbol resolution, and edge traversal. Enforce conservative defaults and hard caps. Add no new index, vector database, LLM call, or network dependency.
-4. Run focused MCP/context tests, build, and full suite.
-5. Commit as `feat(codex): add bounded context and impact tools`.
+3. Compose existing repo map, ask, symbol resolution, and edge traversal. Enforce conservative defaults and hard caps. Measure receipt baselines and visible output directly as Unicode code points; do not reuse the legacy graph `chars` field, whose units differ by parser. Add no new index, vector database, LLM call, or network dependency.
+4. Make the installed plugin select the user's repository safely: an explicit `graft mcp <dir>` wins; otherwise, after MCP initialization, request negotiated local `file:` roots and adopt the first valid existing directory. Support only an explicitly forwarded and equally validated `GRAFT_ROOT` fallback. Never treat the plugin process `cwd` as the user's project, never request roots before `notifications/initialized`, and keep the last valid root across malformed `roots/list_changed` responses.
+5. Run focused MCP/context tests, build, and full suite.
+6. Commit as `feat(codex): add bounded context and impact tools`.
 
 ---
 
@@ -79,7 +80,7 @@
 
 1. Add tests that spawn PowerShell in isolated temporary directories and prove: default is non-mutating; `-Apply` gates writes; exact semver validation; malformed state fails closed; atomic state; rollback uses recorded verified version/digest; foreign config survives; task XML is current-user, least-privilege, 72-hour, check-only, and credential-free.
 2. Run focused tests and confirm the missing scripts fail.
-3. Keep decision logic pure in the module. Scripts render a plan by default and call mutations only behind `-Apply`. Allow test dependency injection only through explicit typed parameters, never environment command strings.
+3. Keep decision logic pure in the module. Scripts render a plan by default and call mutations only behind `-Apply`. Store and verify releases only under `%LOCALAPPDATA%\\CodexGraft`; never edit Codex configuration or its internal plugin cache directly. The supported activation boundary is the fixed-argument Codex CLI flow (`plugin marketplace add` followed by `plugin add codex-graft@codex-graft-community`) against the verified local marketplace, with an explicit executable and no shell evaluation. Allow test dependency injection only through explicit data parameters, never environment command strings or script blocks.
 4. Run focused tests in Windows PowerShell 5.1 and PowerShell 7 when present. Use ScriptAnalyzer only if already installed.
 5. Commit as `feat(windows): add check-first lifecycle tooling`.
 
