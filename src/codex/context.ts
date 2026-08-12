@@ -7,6 +7,12 @@ import { readWorkspace } from "../graph/workspace.js";
 
 export interface ContextArgs { query: string; scope?: string; limit: number; maxChars: number; }
 const integer = (v: unknown, min: number, max: number): number | null => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : null;
+/** A scope is a canonical, relative POSIX path: no traversal or ambiguous separators. */
+export function isCanonicalScope(value: unknown): value is string {
+  if (typeof value !== "string" || Array.from(value).length === 0 || Array.from(value).length > 240) return false;
+  if (/[\\\u0000-\u001f\u007f]/.test(value) || value.startsWith("/") || value.endsWith("/") || value.includes("//") || /^[a-z]:/i.test(value)) return false;
+  return value.split("/").every((part) => part !== "." && part !== "..");
+}
 export function validateContextArgs(args: Record<string, unknown>): ContextArgs | { error: string } {
   for (const key of Object.keys(args)) if (!["query", "scope", "limit", "max_chars"].includes(key)) return { error: `unknown argument: ${key}` };
   const query = typeof args.query === "string" ? args.query.trim() : "";
@@ -15,7 +21,7 @@ export function validateContextArgs(args: Record<string, unknown>): ContextArgs 
   const maxChars = args.max_chars === undefined ? 6000 : integer(args.max_chars, 1000, 12000);
   if (limit === null) return { error: "limit must be an integer from 1 to 12" };
   if (maxChars === null) return { error: "max_chars must be an integer from 1000 to 12000" };
-  if (args.scope !== undefined && (typeof args.scope !== "string" || !args.scope || args.scope.length > 240 || args.scope.includes("..") || args.scope.includes("\\") || args.scope.startsWith("/"))) return { error: "scope must be a canonical repo-relative path" };
+  if (args.scope !== undefined && !isCanonicalScope(args.scope)) return { error: "scope must be a canonical repo-relative path" };
   return args.scope === undefined ? { query, limit, maxChars } : { query, scope: args.scope as string, limit, maxChars };
 }
 export function clipCodePoints(text: string, max: number): string { return Array.from(text).slice(0, max).join(""); }
