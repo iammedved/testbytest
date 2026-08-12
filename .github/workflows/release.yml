@@ -1,15 +1,166 @@
 name: release
-on: { workflow_dispatch: {} }
-permissions: { contents: read }
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact existing vMAJOR.MINOR.PATCH tag to publish
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
 jobs:
-  verify:
+  prepare-package:
+    if: github.repository == 'iammedved/testbytest'
     runs-on: ubuntu-latest
-    permissions: { contents: read }
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      version: ${{ steps.package.outputs.version }}
+      tarball: ${{ steps.package.outputs.tarball }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - uses: actions/setup-node@1e60f620b9541d3c3232d58b78c1d17121c3f0a
-        with: { node-version: 24 }
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - run: npm test
-      - run: npm audit --audit-level=high
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@1e60f620b9541d3c3232d58b78c1d17121c3f0a # v4.0.4
+        with:
+          node-version: 24
+      - name: Validate the tag, Node, and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'tag must be exactly vMAJOR.MINOR.PATCH' >&2; exit 1; }
+          [[ "$(node --version)" =~ ^v24\. ]] || { echo 'Node 24 is required' >&2; exit 1; }
+          NPM_VERSION="$(npm --version)" node --input-type=module -e 'const [major, minor, patch] = process.env.NPM_VERSION.split(".").map(Number); if (major < 11 || major === 11 && minor < 5) process.exit(1); if (!Number.isInteger(patch)) process.exit(1);'
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"
+          readonly TAG_SHA="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          git checkout --detach "$TAG_SHA"
+      - name: Install, build, test, and audit the tagged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm run build
+          npm test
+          npm audit --audit-level=high
+      - id: package
+        name: Pack and validate distributable contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          readonly EXPECTED_VERSION="${RELEASE_TAG#v}"
+          EXPECTED_VERSION="$EXPECTED_VERSION" node --input-type=module -e 'import { readFileSync } from "node:fs"; const expected = process.env.EXPECTED_VERSION; const pkg = JSON.parse(readFileSync("package.json", "utf8")); const plugin = JSON.parse(readFileSync(".codex-plugin/plugin.json", "utf8")); if (pkg.version !== expected || plugin.version !== expected) process.exit(1);'
+          readonly PACK_JSON="$(npm pack --ignore-scripts --json)"
+          readonly TARBALL="$(node --input-type=module -e 'const result = JSON.parse(process.argv[1]); if (!Array.isArray(result) || result.length !== 1 || typeof result[0].filename !== "string") process.exit(1); process.stdout.write(result[0].filename)' "$PACK_JSON")"
+          [[ -f "$TARBALL" ]] || exit 1
+          tar -tzf "$TARBALL" > package-files.txt
+          for file in \
+            package/.codex-plugin/plugin.json \
+            package/.mcp.json \
+            package/.agents/plugins/marketplace.json \
+            package/skills/codex-graft/SKILL.md \
+            package/dist/cli.js \
+            package/dist/index.js \
+            package/scripts/windows/Install-CodexGraft.ps1 \
+            package/scripts/windows/Update-CodexGraft.ps1 \
+            package/scripts/windows/Register-CodexGraftUpdater.ps1 \
+            package/scripts/windows/Unregister-CodexGraftUpdater.ps1 \
+            package/scripts/windows/CodexGraft.Updater.psm1 \
+            package/scripts/windows/CodexGraft.Task.psm1; do
+            grep -Fx -- "$file" package-files.txt > /dev/null || { echo "package is missing $file" >&2; exit 1; }
+          done
+          sha256sum "$TARBALL" > "$TARBALL.sha256"
+          printf 'tag=%s\nversion=%s\ntarball=%s\nsha256=%s\n' "$RELEASE_TAG" "$EXPECTED_VERSION" "$TARBALL" "$(cut -d ' ' -f 1 "$TARBALL.sha256")" >> "$GITHUB_OUTPUT"
+      - name: Upload verified npm package
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        with:
+          name: release-package-${{ steps.package.outputs.tag }}
+          path: |
+            ${{ steps.package.outputs.tarball }}
+            ${{ steps.package.outputs.tarball }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-npm:
+    needs: prepare-package
+    if: github.repository == 'iammedved/testbytest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.prepare-package.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare-package.outputs.version }}
+      RELEASE_TARBALL: ${{ needs.prepare-package.outputs.tarball }}
+      RELEASE_SHA256: ${{ needs.prepare-package.outputs.sha256 }}
+    steps:
+      - uses: actions/setup-node@1e60f620b9541d3c3232d58b78c1d17121c3f0a # v4.0.4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: release-package-${{ needs.prepare-package.outputs.tag }}
+          path: artifact
+      - name: Revalidate and publish the exact package
+        shell: bash
+        run: |
+          set -euo pipefail
+          readonly TGZ="artifact/$RELEASE_TARBALL"
+          readonly SHA_FILE="$TGZ.sha256"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ -f "$TGZ" && -f "$SHA_FILE" ]] || exit 1
+          [[ "$(sha256sum "$TGZ" | cut -d ' ' -f 1)" == "$RELEASE_SHA256" ]] || exit 1
+          [[ "$(awk '{print $1}' "$SHA_FILE")" == "$RELEASE_SHA256" ]] || exit 1
+          readonly PACKAGED_VERSION="$(tar -xOzf "$TGZ" package/package.json | node --input-type=module -e 'let body=""; process.stdin.on("data", chunk => body += chunk); process.stdin.on("end", () => process.stdout.write(JSON.parse(body).version));')"
+          [[ "$PACKAGED_VERSION" == "$RELEASE_VERSION" && "v$PACKAGED_VERSION" == "$RELEASE_TAG" ]] || exit 1
+          npm publish "$TGZ" --provenance --access public --ignore-scripts
+
+  create-github-release:
+    needs: [prepare-package, publish-npm]
+    if: github.repository == 'iammedved/testbytest' && needs.publish-npm.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.prepare-package.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare-package.outputs.version }}
+      RELEASE_TARBALL: ${{ needs.prepare-package.outputs.tarball }}
+      RELEASE_SHA256: ${{ needs.prepare-package.outputs.sha256 }}
+    steps:
+      - uses: actions/setup-node@1e60f620b9541d3c3232d58b78c1d17121c3f0a # v4.0.4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: release-package-${{ needs.prepare-package.outputs.tag }}
+          path: artifact
+      - name: Revalidate and attach the verified package
+        shell: bash
+        run: |
+          set -euo pipefail
+          readonly TGZ="artifact/$RELEASE_TARBALL"
+          readonly SHA_FILE="$TGZ.sha256"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ -f "$TGZ" && -f "$SHA_FILE" ]] || exit 1
+          [[ "$(sha256sum "$TGZ" | cut -d ' ' -f 1)" == "$RELEASE_SHA256" ]] || exit 1
+          [[ "$(awk '{print $1}' "$SHA_FILE")" == "$RELEASE_SHA256" ]] || exit 1
+          readonly PACKAGED_VERSION="$(tar -xOzf "$TGZ" package/package.json | node --input-type=module -e 'let body=""; process.stdin.on("data", chunk => body += chunk); process.stdin.on("end", () => process.stdout.write(JSON.parse(body).version));')"
+          [[ "$PACKAGED_VERSION" == "$RELEASE_VERSION" && "v$PACKAGED_VERSION" == "$RELEASE_TAG" ]] || exit 1
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$TGZ" "$SHA_FILE" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$TGZ" "$SHA_FILE" --title "$RELEASE_TAG" --generate-notes
+          fi
