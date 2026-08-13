@@ -59,7 +59,7 @@ if ($shouldApply) {
     Set-CodexGraftAtomicText -Path (Join-Path $bridge '.codex-graft-bridge-v1') -Text "codex-graft-bridge:v1`n"
     Protect-CodexGraftBridge -BridgeRoot $bridge
     if (-not (Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher)) { throw 'Bridge ownership or ACL verification failed' }
-    if ($state.Legacy) { if ((Test-Path -LiteralPath $backup) -and ([IO.File]::ReadAllText($backup) -ne $old)) { throw 'Existing backup differs from legacy config' }; if (-not (Test-Path -LiteralPath $backup)) { Set-CodexGraftAtomicText -Path $backup -Text $old } }
+    if ($state.Legacy) { if ((Test-Path -LiteralPath $backup) -and ([IO.File]::ReadAllText($backup) -ne $old)) { throw 'Existing backup differs from legacy config' }; if (-not (Test-Path -LiteralPath $backup)) { Set-CodexGraftAtomicText -Path $backup -Text $old -Bom:$hasBom } }
     Set-CodexGraftAtomicText -Path $config -Text $new -Bom:$hasBom -FailBeforeMove:$AtomicFailureForTest
     $bridgeInstalled = Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher; $matches = ([IO.File]::ReadAllText($config) -eq $new)
     if (-not $bridgeInstalled -or -not $matches) { throw 'Post-write re-read verification failed' }
