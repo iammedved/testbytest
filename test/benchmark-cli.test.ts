@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { parseRunRecordsJsonl } from '../scripts/benchmark/schema.mjs';
+import { atomicWrite } from '../scripts/benchmark/cli.mjs';
 
 const cli = resolve('scripts/benchmark/cli.mjs');
 const example = resolve('scripts/benchmark/example-suite.json');
@@ -30,6 +31,23 @@ function suite(taskCount = 1) {
   };
 }
 
+function privateOutputRoot(root: string) {
+  spawnSync('git', ['init', '--quiet', root], { encoding: 'utf8', windowsHide: true });
+  const outputRoot = join(root, '.codex', 'graft-benchmark');
+  mkdirSync(outputRoot, { recursive: true });
+  writeFileSync(join(root, '.git', 'info', 'exclude'), '.codex/graft-benchmark/\n');
+  return outputRoot;
+}
+
+test('module import has no CLI side effects', () => {
+  const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `import(${JSON.stringify(new URL('../scripts/benchmark/cli.mjs', import.meta.url).href)}).then(() => console.log('IMPORTED'))`], {
+    cwd: resolve('.'), encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout.trim(), 'IMPORTED');
+  assert.equal(imported.stderr, '');
+});
+
 test('validate accepts the public example and rejects malformed suites with bounded errors', () => {
   const valid = run(['validate', '--suite', example]);
   assert.equal(valid.status, 0, valid.stderr);
@@ -46,9 +64,10 @@ test('validate accepts the public example and rejects malformed suites with boun
 
 test('evaluate prints aggregate JSON, requires explicit local output for details, and writes atomically', () => {
   const root = mkdtempSync(join(tmpdir(), 'codex-graft-benchmark-evaluate-'));
+  const outputRoot = privateOutputRoot(root);
   const suiteFile = join(root, 'suite.json');
   const runsFile = join(root, 'runs.jsonl');
-  const outFile = join(root, 'report.json');
+  const outFile = join(outputRoot, 'report.json');
   writeFileSync(suiteFile, JSON.stringify(suite()));
   writeFileSync(runsFile, `${JSON.stringify({
     schemaVersion: 1, suiteId: 'cli-smoke', runId: 'current-01', taskId: 'task-1', mode: 'current-graft',
@@ -61,6 +80,7 @@ test('evaluate prints aggregate JSON, requires explicit local output for details
   assert.equal(JSON.parse(aggregate.stdout).byMode['current-graft'].recallAtK, 1);
   assert.equal(aggregate.stdout.includes('src/mcp/server.ts'), false);
   assert.equal(run(['evaluate', '--suite', suiteFile, '--runs', runsFile, '--details']).status, 1);
+  assert.equal(run(['evaluate', '--suite', suiteFile, '--runs', runsFile, '--out', join(root, 'public-report.json'), '--details']).status, 1);
 
   writeFileSync(outFile, 'ORIGINAL_BYTES');
   const refused = run(['evaluate', '--suite', suiteFile, '--runs', runsFile, '--out', outFile]);
@@ -70,6 +90,43 @@ test('evaluate prints aggregate JSON, requires explicit local output for details
   assert.equal(replaced.status, 0, replaced.stderr);
   assert.equal(JSON.parse(readFileSync(outFile, 'utf8')).details.byMode['current-graft'][0].taskId, 'task-1');
   assert.deepEqual(readdirSync(root).filter((name) => name.includes('.tmp-') || name.includes('.bak-')), []);
+
+  spawnSync('git', ['-C', root, 'add', '-f', '.codex/graft-benchmark/report.json'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(run(['evaluate', '--suite', suiteFile, '--runs', runsFile, '--out', outFile, '--replace', '--details']).status, 1);
+});
+
+test('atomic replacement is one rename and preserves the original when that rename fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-benchmark-atomic-'));
+  const output = join(root, 'report.json');
+  writeFileSync(output, 'ORIGINAL_BYTES');
+  assert.throws(() => atomicWrite(output, 'REPLACEMENT_BYTES', true, { rename() { throw new Error('INJECTED_RENAME_FAILURE'); } }), /output_write/);
+  assert.equal(readFileSync(output, 'utf8'), 'ORIGINAL_BYTES');
+  assert.deepEqual(readdirSync(root).filter((name) => name.includes('.tmp-') || name.includes('.bak-')), []);
+});
+
+test('details reject reparse and UNC-like destinations before writing', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-benchmark-private-path-'));
+  const real = join(root, 'real');
+  const linked = join(root, '.codex', 'graft-benchmark');
+  mkdirSync(real);
+  mkdirSync(join(root, '.codex'));
+  spawnSync('git', ['init', '--quiet', root], { encoding: 'utf8', windowsHide: true });
+  writeFileSync(join(root, '.git', 'info', 'exclude'), '.codex/graft-benchmark/\n');
+  try {
+    symlinkSync(real, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    t.skip(`junction unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  const suiteFile = join(root, 'suite.json');
+  const runsFile = join(root, 'runs.jsonl');
+  writeFileSync(suiteFile, JSON.stringify(suite()));
+  writeFileSync(runsFile, `${JSON.stringify({ schemaVersion: 1, suiteId: 'cli-smoke', runId: 'x', taskId: 'task-1', mode: 'current-graft', returnedFiles: [], wallMs: 1, toolCalls: 1, inputTokens: null, outputTokens: null, errorCode: null })}\n`);
+  assert.equal(run(['evaluate', '--suite', suiteFile, '--runs', runsFile, '--out', join(linked, 'report.json'), '--details']).status, 1);
+  assert.equal(existsSync(join(real, 'report.json')), false);
+  if (process.platform === 'win32') {
+    assert.equal(run(['evaluate', '--suite', suiteFile, '--runs', runsFile, '--out', '\\\\server\\share\\report.json', '--details']).status, 1);
+  }
 });
 
 test('collect-graft invokes the exact CLI argv and records only ordered unique relative paths and metrics', () => {
@@ -113,4 +170,14 @@ process.stdout.write(JSON.stringify({ query: args[1], mode: 'lexical', hits: [
   ]));
   assert.equal(run(['collect-graft', '--suite', suiteFile, '--repo', resolve('.'), '--mode', 'without-graft', '--graft-cli', fakeCli, '--out', join(root, 'forbidden.jsonl')]).status, 1);
   assert.equal(existsSync(join(root, 'forbidden.jsonl')), false);
+
+  const defaultOne = join(root, 'default-one.jsonl');
+  const defaultTwo = join(root, 'default-two.jsonl');
+  assert.equal(run(['collect-graft', '--suite', suiteFile, '--repo', resolve('.'), '--mode', 'candidate-graft', '--graft-cli', fakeCli, '--out', defaultOne]).status, 0);
+  assert.equal(run(['collect-graft', '--suite', suiteFile, '--repo', resolve('.'), '--mode', 'candidate-graft', '--graft-cli', fakeCli, '--out', defaultTwo]).status, 0);
+  const one = parseRunRecordsJsonl(readFileSync(defaultOne, 'utf8'));
+  const two = parseRunRecordsJsonl(readFileSync(defaultTwo, 'utf8'));
+  assert.equal(new Set(one.map((entry) => entry.runId)).size, 1);
+  assert.equal(new Set(two.map((entry) => entry.runId)).size, 1);
+  assert.notEqual(one[0].runId, two[0].runId);
 });

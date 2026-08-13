@@ -3,10 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
-  renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+  renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, parse as parsePath, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, parse as parsePath, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { evaluateSuite } from './evaluate.mjs';
 import { BenchmarkSchemaError, parseRunRecord, parseRunRecordsJsonl, parseSuite } from './schema.mjs';
 
@@ -52,6 +53,7 @@ function required(values, flag) {
 }
 
 function assertNoLinkAncestry(path) {
+  if (process.platform === 'win32' && /^(?:[\\/]{2}|\\\\\?\\)/u.test(path)) fail('path_remote');
   const absolute = resolve(path);
   const { root } = parsePath(absolute);
   let current = root;
@@ -92,7 +94,7 @@ function readJsonl(path) {
   return parseRunRecordsJsonl(readFileSync(file, 'utf8'));
 }
 
-function atomicWrite(path, content, replace) {
+export function atomicWrite(path, content, replace, operations = { rename: renameSync }) {
   const absolute = resolve(path);
   const parent = assertNoLinkAncestry(dirname(absolute));
   if (!existsSync(parent) || !lstatSync(parent).isDirectory()) fail('output_parent');
@@ -103,35 +105,55 @@ function atomicWrite(path, content, replace) {
   }
   const suffix = `${process.pid}-${randomUUID()}`;
   const temporary = resolve(parent, `.${basename(absolute)}.tmp-${suffix}`);
-  const backup = resolve(parent, `.${basename(absolute)}.bak-${suffix}`);
   let descriptor;
-  let movedOriginal = false;
   try {
     descriptor = openSync(temporary, 'wx', 0o600);
     writeFileSync(descriptor, content, 'utf8');
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
-    if (existsSync(absolute)) {
-      renameSync(absolute, backup);
-      movedOriginal = true;
-    }
-    renameSync(temporary, absolute);
-    if (movedOriginal) unlinkSync(backup);
+    operations.rename(temporary, absolute);
   } catch (error) {
     if (descriptor !== undefined) {
       try { closeSync(descriptor); } catch { /* best effort */ }
     }
-    if (movedOriginal && !existsSync(absolute) && existsSync(backup)) {
-      try { renameSync(backup, absolute); } catch { /* preserve original error */ }
-    }
     if (error instanceof BenchmarkCliError) throw error;
     fail('output_write');
   } finally {
-    for (const artifact of [temporary, backup]) {
-      try { if (existsSync(artifact)) rmSync(artifact, { force: true }); } catch { /* bounded cleanup */ }
-    }
+    try { if (existsSync(temporary)) rmSync(temporary, { force: true }); } catch { /* bounded cleanup */ }
   }
+}
+
+function git(repository, args) {
+  const result = spawnSync('git', ['-C', repository, ...args], {
+    encoding: 'utf8', timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return { status: result.status, stdout: typeof result.stdout === 'string' ? result.stdout.trim() : '' };
+}
+
+function within(directory, candidate) {
+  const from = resolve(directory);
+  const to = resolve(candidate);
+  const comparison = process.platform === 'win32' ? to.toLowerCase() : to;
+  const prefix = `${process.platform === 'win32' ? from.toLowerCase() : from}${parsePath(from).root === from ? '' : '\\'}`;
+  return comparison === (process.platform === 'win32' ? from.toLowerCase() : from) || comparison.startsWith(prefix) ||
+    comparison.startsWith(`${process.platform === 'win32' ? from.toLowerCase() : from}/`);
+}
+
+function assertPrivateDetailsOutput(output) {
+  const absolute = assertNoLinkAncestry(output);
+  const parent = dirname(absolute);
+  const rootResult = git(parent, ['rev-parse', '--show-toplevel']);
+  if (rootResult.status !== 0 || !rootResult.stdout) fail('details_private_output');
+  const repository = assertNoLinkAncestry(rootResult.stdout);
+  const privateRoot = resolve(repository, '.codex', 'graft-benchmark');
+  if (!within(privateRoot, absolute) || absolute === privateRoot) fail('details_private_output');
+  const repositoryRelative = relative(repository, absolute).replaceAll('\\', '/');
+  if (git(repository, ['ls-files', '--error-unmatch', '--', repositoryRelative]).status === 0) fail('details_private_output');
+  const ignored = git(repository, ['check-ignore', '-v', '--no-index', '--', repositoryRelative]);
+  if (ignored.status !== 0 || !/(?:^|[\\/])\.git[\\/]info[\\/]exclude:/iu.test(ignored.stdout)) fail('details_private_output');
+  return absolute;
 }
 
 function ownDataObject(value, allowed, code) {
@@ -203,9 +225,10 @@ function evaluateCommand(tokens) {
   const suite = parseSuite(readJson(required(values, '--suite')));
   const records = readJsonl(required(values, '--runs'));
   const details = booleans.has('--details');
-  const output = Object.hasOwn(values, '--out') ? resolve(values['--out']) : undefined;
+  let output = Object.hasOwn(values, '--out') ? resolve(values['--out']) : undefined;
   if (details && !output) fail('details_require_output');
   if (booleans.has('--replace') && !output) fail('replace_requires_output');
+  if (details) output = assertPrivateDetailsOutput(output);
   const report = evaluateSuite(suite, records, { details });
   const encoded = `${JSON.stringify(report, null, 2)}\n`;
   if (output) atomicWrite(output, encoded, booleans.has('--replace'));
@@ -222,7 +245,7 @@ function collectCommand(tokens) {
   if (!isAbsolute(graftCliValue)) fail('absolute_path_required');
   const graftCli = regularFile(graftCliValue);
   const output = resolve(required(values, '--out'));
-  const runId = Object.hasOwn(values, '--run-id') ? values['--run-id'] : `${mode}-run`;
+  const runId = Object.hasOwn(values, '--run-id') ? values['--run-id'] : `${mode}-${Date.now()}-${randomUUID()}`;
   const records = suite.tasks.map((task) => collectTask(task, suite.suiteId, runId, mode, repository, graftCli));
   atomicWrite(output, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`, booleans.has('--replace'));
   process.stdout.write(`${JSON.stringify({ collected: records.length, suiteId: suite.suiteId, mode })}\n`);
@@ -236,10 +259,12 @@ export function main(argv = process.argv.slice(2)) {
   fail('command');
 }
 
-try {
-  main();
-} catch (error) {
-  const code = error instanceof BenchmarkCliError ? error.code : error instanceof BenchmarkSchemaError ? 'schema_invalid' : 'internal_error';
-  process.stderr.write(`benchmark_cli:${code}\n`);
-  process.exitCode = 1;
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === pathToFileURL(fileURLToPath(import.meta.url)).href) {
+  try {
+    main();
+  } catch (error) {
+    const code = error instanceof BenchmarkCliError ? error.code : error instanceof BenchmarkSchemaError ? 'schema_invalid' : 'internal_error';
+    process.stderr.write(`benchmark_cli:${code}\n`);
+    process.exitCode = 1;
+  }
 }
