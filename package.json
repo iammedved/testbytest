@@ -51,6 +51,7 @@
     "build": "tsc -p tsconfig.json && tsc -p viewer/tsconfig.json && node scripts/build-viewer.mjs",
     "dev": "tsc -p tsconfig.json --watch",
     "cli": "tsx src/cli.ts",
+    "benchmark": "node scripts/benchmark/cli.mjs",
     "test": "node scripts/run-tests.mjs",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build",
