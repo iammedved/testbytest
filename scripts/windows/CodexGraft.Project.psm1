@@ -53,7 +53,7 @@ function Invoke-CodexGraftTomlValidation {
         $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
         $explicitValidator = $PSBoundParameters.ContainsKey('ValidatorPath')
         if (-not $explicitValidator) { $ValidatorPath = Join-Path $PSScriptRoot 'validate-codex-toml.mjs' }
-        $validator = [IO.Path]::GetFullPath($ValidatorPath)
+        $validator = Resolve-CodexGraftLocalPath -Path $ValidatorPath -Label 'Validator helper' -MustExist
         if ($validator -match '["\x00-\x1f]' -or $validator.EndsWith('\') -or -not (Test-Path -LiteralPath $validator -PathType Leaf) -or (([IO.File]::GetAttributes($validator) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'invalid helper' }
         $allowed = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'; $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
         if (($explicitValidator -and -not $validator.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) -or (-not $explicitValidator -and -not $validator.Equals((Join-Path $PSScriptRoot 'validate-codex-toml.mjs'), [StringComparison]::OrdinalIgnoreCase))) { throw 'helper escapes allowed roots' }
@@ -73,7 +73,18 @@ function Invoke-CodexGraftTomlValidation {
         if (-not $process.HasExited -or -not $outEof -or -not $errEof -or -not $stdinClosed) { throw 'helper timed out' }
         $stdout = [Text.UTF8Encoding]::new($false, $true).GetString($outBuffer, 0, $outCount); $stderr = [Text.UTF8Encoding]::new($false, $true).GetString($errBuffer, 0, $errCount)
         if ($process.ExitCode -ne 0 -or $stdout -ne "OK`n" -or $stderr -ne '') { throw 'helper rejected input' }
-    } catch { throw 'Invalid TOML configuration' } finally { if ($null -ne $process) { if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit(1000) | Out-Null }; $process.Dispose() } }
+    } catch { throw 'Invalid TOML configuration' } finally {
+        if ($null -ne $process) {
+            try {
+                $hasExited = $true
+                try { $hasExited = $process.HasExited } catch { }
+                if (-not $hasExited) {
+                    try { $process.Kill() } catch { }
+                    try { $process.WaitForExit(1000) | Out-Null } catch { }
+                }
+            } finally { try { $process.Dispose() } catch { } }
+        }
+    }
 }
 
 function Get-CodexGraftConfigState {
@@ -133,18 +144,30 @@ function Install-CodexGraftAtomicFile {
     try { [IO.File]::Copy($Source, $temporary, $true); if ($FailBeforeMove) { throw 'Atomic launcher test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Destination -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
+function Get-CodexGraftAcl {
+    param([Parameter(Mandatory)]$Item)
+    if ($Item.PSObject.Methods.Name -contains 'GetAccessControl') { return $Item.GetAccessControl() }
+    return [IO.FileSystemAclExtensions]::GetAccessControl($Item)
+}
+
+function Set-CodexGraftAcl {
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Acl)
+    if ($Item.PSObject.Methods.Name -contains 'SetAccessControl') { $Item.SetAccessControl($Acl); return }
+    [IO.FileSystemAclExtensions]::SetAccessControl($Item, $Acl)
+}
+
 function Protect-CodexGraftBridge {
     param([Parameter(Mandatory)][string]$BridgeRoot)
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
     foreach ($item in @((Get-Item -LiteralPath $BridgeRoot)) + @(Get-ChildItem -LiteralPath $BridgeRoot -Force -Recurse)) {
-        $acl = $item.GetAccessControl()
+        $acl = Get-CodexGraftAcl -Item $item
         $acl.SetAccessRuleProtection($true, $false)
         foreach ($principal in @($identity, (New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))) {
             $inheritance = if ($item.PSIsContainer) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
             $rule = New-Object Security.AccessControl.FileSystemAccessRule($principal, [Security.AccessControl.FileSystemRights]::FullControl, $inheritance, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
             [void]$acl.AddAccessRule($rule)
         }
-        $item.SetAccessControl($acl)
+        Set-CodexGraftAcl -Item $item -Acl $acl
     }
 }
 
@@ -154,7 +177,7 @@ function Test-CodexGraftBridgeOwnership {
     if (-not (Test-Path -LiteralPath $marker) -or -not (Test-Path -LiteralPath $launcher) -or [IO.File]::ReadAllText($marker) -ne "codex-graft-bridge:v1`n") { return $false }
     if ($SourceLauncher -and (-not [Linq.Enumerable]::SequenceEqual([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($launcher)), [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($SourceLauncher))))) { return $false }
     $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18')
-    foreach ($item in @((Get-Item -LiteralPath $BridgeRoot)) + @(Get-ChildItem -LiteralPath $BridgeRoot -Force -Recurse)) { if ($item.Name -notin @('.codex-graft-bridge-v1', 'Start-CodexGraftMcp.ps1', (Split-Path -Leaf $BridgeRoot))) { return $false }; if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }; $acl=$item.GetAccessControl(); $aces=@($acl.Access); $expectedInheritance = if ($item.PSIsContainer) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }; if (-not $acl.AreAccessRulesProtected -or $aces.Count -ne 2 -or @($aces | Where-Object { $_.IsInherited -or $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed -or (($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -ne [Security.AccessControl.FileSystemRights]::FullControl) -or $_.InheritanceFlags -ne $expectedInheritance -or $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None }).Count) { return $false } }
+    foreach ($item in @((Get-Item -LiteralPath $BridgeRoot)) + @(Get-ChildItem -LiteralPath $BridgeRoot -Force -Recurse)) { if ($item.Name -notin @('.codex-graft-bridge-v1', 'Start-CodexGraftMcp.ps1', (Split-Path -Leaf $BridgeRoot))) { return $false }; if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }; $acl=Get-CodexGraftAcl -Item $item; $aces=@($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])); $expectedInheritance = if ($item.PSIsContainer) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }; if (-not $acl.AreAccessRulesProtected -or $aces.Count -ne 2 -or @($aces | Where-Object { $_.IsInherited -or $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed -or (($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -ne [Security.AccessControl.FileSystemRights]::FullControl) -or $_.InheritanceFlags -ne $expectedInheritance -or $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None }).Count) { return $false } }
     return $true
 }
 

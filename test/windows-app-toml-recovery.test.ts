@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -71,9 +71,9 @@ function legacyBlock(roots: { repository: string; cache: string; bridge: string 
   ].join(eol);
 }
 
-function runConfigurator(roots: { repository: string; cache: string; bridge: string }, args: string[]) {
+function runConfigurator(roots: { repository: string; cache: string; bridge: string }, args: string[], shell = 'powershell.exe') {
   const profile = join(roots.repository, '..', 'profile');
-  const result = spawnSync('powershell.exe', [
+  const result = spawnSync(shell, [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', configurator, '-RepositoryRoot', roots.repository,
     '-CacheRoot', roots.cache, '-BridgeRoot', roots.bridge, '-AllowTestPaths', '-TestUserProfile', profile, ...args,
   ], { cwd: root, encoding: 'utf8', timeout: 15_000 });
@@ -150,9 +150,52 @@ test('wrapper returns only the generic error for every helper failure seam', () 
   } finally { rmSync(sandbox, { recursive: true, force: true }); }
 });
 
-test('real configurator preserves managed and legacy LF CRLF comment and EOF suffix bytes', () => {
+test('wrapper rejects a temp lexical path whose junction ancestor escapes before helper execution', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-junction-'));
+  try {
+    const linked = join(sandbox, 'linked');
+    symlinkSync(join(root, 'scripts', 'windows'), linked, 'junction');
+    const escapedHelper = join(linked, 'validate-codex-toml.mjs');
+    for (const shell of ['powershell.exe', 'pwsh.exe']) assertGenericFailure(shell, escapedHelper, 'title = "must-not-run"');
+  } finally { rmSync(sandbox, { recursive: true, force: true }); }
+});
+
+test('wrapper cleanup races and instant nonzero helpers always preserve the generic error', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-cleanup-'));
+  try {
+    const instant = writeHelper(sandbox, 'instant.mjs', 'process.exit(2);');
+    const race = writeHelper(sandbox, 'race.mjs', 'setTimeout(()=>process.exit(2),1);');
+    for (const helper of [instant, race]) for (const shell of ['powershell.exe', 'pwsh.exe']) {
+      const command = `Import-Module ${psQuote(modulePath)} -Force; $bad=$false; 1..20 | ForEach-Object { try { Invoke-CodexGraftTomlValidation -Text 'title = "x"' -ValidatorPath ${psQuote(helper)} -TimeoutMilliseconds 200; $bad=$true } catch { if ($_.Exception.Message -cne 'Invalid TOML configuration') { $bad=$true } } }; if ($bad) { [Console]::Out.Write('BAD') } else { [Console]::Out.Write('OK') }`;
+      const result = runPowerShell(shell, command);
+      assert.equal(result.status, 0, `${shell}: ${result.stderr}`);
+      assert.equal(result.stdout, 'OK', `${shell}: ${result.stderr}`);
+    }
+  } finally { rmSync(sandbox, { recursive: true, force: true }); }
+});
+
+test('malformed TOML leaves config, backup, bridge, launcher, marker, and temporary files untouched in both hosts', () => {
+  for (const shell of ['powershell.exe', 'pwsh.exe']) for (const malformed of ["value = 'unterminated", 'value = nope']) for (const args of [[], ['-Apply'], ['-Apply', '-WhatIf']]) {
+    const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-zero-write-'));
+    try {
+      const roots = { repository: join(sandbox, 'repository'), cache: join(sandbox, 'cache'), bridge: join(sandbox, 'bridge') };
+      const config = join(roots.repository, '.codex', 'config.toml');
+      mkdirSync(join(roots.repository, '.codex'), { recursive: true }); mkdirSync(roots.cache, { recursive: true }); writeFileSync(config, malformed, 'utf8');
+      const before = readFileSync(config); const result = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', configurator, '-RepositoryRoot', roots.repository, '-CacheRoot', roots.cache, '-BridgeRoot', roots.bridge, '-AllowTestPaths', '-TestUserProfile', join(sandbox, 'profile'), ...args], { cwd: root, encoding: 'utf8', timeout: 15_000 });
+      assert.notEqual(result.status, 0, `${shell}/${args.join(' ')} unexpectedly accepted malformed TOML`);
+      assert.deepEqual(readFileSync(config), before, `${shell}/${args.join(' ')} changed config bytes`);
+      assert.equal(existsSync(`${config}.codex-graft.bak`), false);
+      assert.equal(existsSync(roots.bridge), false);
+      assert.equal(existsSync(join(roots.bridge, 'Start-CodexGraftMcp.ps1')), false);
+      assert.equal(existsSync(join(roots.bridge, '.codex-graft-bridge-v1')), false);
+      assert.equal(readdirSync(join(roots.repository, '.codex')).some(name => name.endsWith('.tmp')), false);
+    } finally { rmSync(sandbox, { recursive: true, force: true }); }
+  }
+});
+
+test('real configurator preserves managed and legacy LF CRLF comment and EOF suffix bytes in both hosts', () => {
   const suffixes = ['\n\n# keep\n[model]\nprovider = "x"\n', '\r\n\r\n# keep\r\n[model]\r\nprovider = "x"\r\n', '\n[model]\nprovider = "[x]"'];
-  for (const kind of ['managed', 'legacy'] as const) {
+  for (const shell of ['powershell.exe', 'pwsh.exe']) for (const kind of ['managed', 'legacy'] as const) {
     for (const eol of ['\n', '\r\n']) {
       for (const suffix of suffixes) {
         const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-bytes-'));
@@ -165,7 +208,7 @@ test('real configurator preserves managed and legacy LF CRLF comment and EOF suf
           const owned = kind === 'managed' ? managedBlock(roots, eol) : legacyBlock(roots, profile, eol);
           const prefix = `title = "before"${eol}`;
           writeFileSync(config, prefix + owned + suffix, 'utf8');
-          runConfigurator(roots, ['-Apply']);
+          runConfigurator(roots, ['-Apply'], shell);
           const actual = readFileSync(config);
           const expected = Buffer.from(prefix + managedBlock(roots, '\r\n').trimEnd() + eol + suffix, 'utf8');
           assert.deepEqual(actual, expected, `${kind}/${JSON.stringify(eol)}/${JSON.stringify(suffix)}`);
@@ -175,9 +218,10 @@ test('real configurator preserves managed and legacy LF CRLF comment and EOF suf
   }
 });
 
-test('real configurator preserves BOM through legacy backup migration and rollback, but never adds one', () => {
-  const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-bom-'));
-  try {
+test('real configurator preserves BOM through legacy backup migration and rollback in both hosts, but never adds one', () => {
+  for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-bom-'));
+    try {
     const roots = { repository: join(sandbox, 'repository'), cache: join(sandbox, 'cache'), bridge: join(sandbox, 'bridge') };
     mkdirSync(join(roots.repository, '.codex'), { recursive: true });
     mkdirSync(roots.cache, { recursive: true });
@@ -186,12 +230,12 @@ test('real configurator preserves BOM through legacy backup migration and rollba
     const suffix = '\n# keep literal suffix\n';
     const legacyBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(legacyBlock(roots, profile, '\n') + suffix, 'utf8')]);
     writeFileSync(config, legacyBytes);
-    runConfigurator(roots, ['-Apply']);
+    runConfigurator(roots, ['-Apply'], shell);
     const backup = `${config}.codex-graft.bak`;
     assert.deepEqual(readFileSync(backup), legacyBytes, 'legacy backup must retain its UTF-8 BOM');
     assert.deepEqual(readFileSync(config).subarray(0, 3), Buffer.from([0xef, 0xbb, 0xbf]), 'migration must retain config BOM');
     writeFileSync(config, managedBlock(roots, '\n') + suffix, 'utf8');
-    runConfigurator(roots, ['-Rollback', '-Apply']);
+    runConfigurator(roots, ['-Rollback', '-Apply'], shell);
     assert.deepEqual(readFileSync(config), legacyBytes, 'rollback must restore exact BOM backup bytes');
 
     const plainRoot = mkdtempSync(join(tmpdir(), 'codex-graft-toml-no-bom-'));
@@ -200,8 +244,9 @@ test('real configurator preserves BOM through legacy backup migration and rollba
       mkdirSync(join(plain.repository, '.codex'), { recursive: true });
       mkdirSync(plain.cache, { recursive: true });
       writeFileSync(join(plain.repository, '.codex', 'config.toml'), 'title = "plain"\n', 'utf8');
-      runConfigurator(plain, ['-Apply']);
+      runConfigurator(plain, ['-Apply'], shell);
       assert.notDeepEqual(readFileSync(join(plain.repository, '.codex', 'config.toml')).subarray(0, 3), Buffer.from([0xef, 0xbb, 0xbf]));
     } finally { rmSync(plainRoot, { recursive: true, force: true }); }
-  } finally { rmSync(sandbox, { recursive: true, force: true }); }
+    } finally { rmSync(sandbox, { recursive: true, force: true }); }
+  }
 });
