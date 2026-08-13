@@ -243,6 +243,40 @@ test('configurator migrates only the exact legacy env block and backs it up for 
   assert.equal(readFileSync(config, 'utf8'), legacy);
 });
 
+test('configurator migrates the exact documented multiline literal legacy block', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-documented-legacy-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  const profile = join(root, 'profile');
+  const plugin = join(profile, '.codex', 'plugins', 'cache', 'codex-graft-community', 'codex-graft', '0.1.0');
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  const config = join(roots.repository, '.codex', 'config.toml');
+  const legacy = `model_reasoning_summary = "concise"\n\n# trusted project same-id override\n[mcp_servers.codex-graft]\ncommand = "node"\nargs = [\n  '${plugin}\\dist\\cli.js',\n  "mcp",\n  '${roots.repository}',\n]\ncwd = '${plugin}'\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = '${roots.cache}'\n`;
+  writeFileSync(config, legacy);
+
+  const check = runConfigurator([], roots);
+  assert.equal(check.action, 'check');
+  assert.equal(readFileSync(config, 'utf8'), legacy);
+  assert.equal(existsSync(`${config}.codex-graft.bak`), false);
+  assert.equal(existsSync(roots.bridge), false);
+
+  runConfigurator(['-Apply'], roots);
+  assert.equal(readFileSync(`${config}.codex-graft.bak`, 'utf8'), legacy);
+  assert.equal(readFileSync(config, 'utf8').includes('0.1.0'), false);
+});
+
+test('configurator rejects a documented multiline legacy block with an extra argument', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-documented-reject-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  const profile = join(root, 'profile');
+  const plugin = join(profile, '.codex', 'plugins', 'cache', 'codex-graft-community', 'codex-graft', '0.1.0');
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  writeFileSync(join(roots.repository, '.codex', 'config.toml'), `[mcp_servers.codex-graft]\ncommand = "node"\nargs = [\n  '${plugin}\\dist\\cli.js',\n  "mcp",\n  "--foreign",\n  '${roots.repository}',\n]\ncwd = '${plugin}'\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = '${roots.cache}'\n`);
+  assert.throws(() => runConfigurator([], roots), /exact legacy|unowned/i);
+  assert.equal(existsSync(roots.bridge), false);
+});
+
 test('configurator fails closed on unowned bridge content and duplicate managed sections', () => {
   const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-reject-'));
   const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };

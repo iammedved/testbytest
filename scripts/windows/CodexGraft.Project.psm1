@@ -41,8 +41,9 @@ function New-CodexGraftBlock {
 
 function Get-CodexGraftLegacyString {
     param([Parameter(Mandatory)][string]$Value)
-    if ($Value -notmatch '^"(?<value>[^"]*)"$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
-    return $Matches.value.Replace('\\', '\')
+    if ($Value -match '^"(?<value>[^"]*)"$') { return $Matches.value.Replace('\\', '\') }
+    if ($Value -match "^'(?<value>[^']*)'$") { return $Matches.value }
+    throw 'Unowned codex-graft section is not an exact legacy launcher block'
 }
 
 function Invoke-CodexGraftTomlValidation {
@@ -116,14 +117,26 @@ function Get-CodexGraftConfigState {
         return [pscustomobject]@{ HasOwnedBlock=$true; Legacy=$false; Start=$start; End=$end }
     }
     $legacyLines = @($span -split "`r?`n" | Where-Object { $_ -ne '' })
-    if ($headers.Count -ne 2 -or $legacyLines.Count -ne 8 -or $legacyLines[0] -ne '[mcp_servers.codex-graft]' -or $legacyLines[1] -ne 'command = "node"' -or $legacyLines[4] -ne 'required = true' -or $legacyLines[5] -ne 'tool_timeout_sec = 30' -or $legacyLines[6] -ne '[mcp_servers.codex-graft.env]') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
-    if ($legacyLines[2] -notmatch '^args = \[\s*(?<cli>"[^"]*")\s*,\s*"mcp"\s*,\s*(?<repository>"[^"]*")\s*\]$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
-    $cli = Get-CodexGraftLegacyString -Value $Matches.cli
-    $repository = Get-CodexGraftLegacyString -Value $Matches.repository
-    if ($legacyLines[3] -notmatch '^cwd = (?<cwd>"[^"]*")$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
-    $cwd = Get-CodexGraftLegacyString -Value $Matches.cwd
-    if ($legacyLines[7] -notmatch '^CODEX_GRAFT_CACHE_ROOT = (?<cache>"[^"]*")$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
-    $cache = Get-CodexGraftLegacyString -Value $Matches.cache
+    if ($headers.Count -ne 2 -or $legacyLines[0] -ne '[mcp_servers.codex-graft]' -or $legacyLines[1] -ne 'command = "node"') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    if ($legacyLines.Count -eq 8) {
+        if ($legacyLines[4] -ne 'required = true' -or $legacyLines[5] -ne 'tool_timeout_sec = 30' -or $legacyLines[6] -ne '[mcp_servers.codex-graft.env]') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        if ($legacyLines[2] -notmatch '^args = \[\s*(?<cli>"[^"]*")\s*,\s*"mcp"\s*,\s*(?<repository>"[^"]*")\s*\]$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        $cli = Get-CodexGraftLegacyString -Value $Matches.cli
+        $repository = Get-CodexGraftLegacyString -Value $Matches.repository
+        if (-not $legacyLines[3].StartsWith('cwd = ')) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        $cwd = Get-CodexGraftLegacyString -Value $legacyLines[3].Substring(6)
+        if (-not $legacyLines[7].StartsWith('CODEX_GRAFT_CACHE_ROOT = ')) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        $cache = Get-CodexGraftLegacyString -Value $legacyLines[7].Substring(25)
+    } elseif ($legacyLines.Count -eq 12) {
+        if ($legacyLines[2] -ne 'args = [' -or $legacyLines[4] -ne '  "mcp",' -or $legacyLines[6] -ne ']' -or $legacyLines[8] -ne 'required = true' -or $legacyLines[9] -ne 'tool_timeout_sec = 30' -or $legacyLines[10] -ne '[mcp_servers.codex-graft.env]') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        foreach ($index in @(3, 5)) { if (-not $legacyLines[$index].StartsWith('  ') -or -not $legacyLines[$index].EndsWith(',')) { throw 'Unowned codex-graft section is not an exact legacy launcher block' } }
+        $cli = Get-CodexGraftLegacyString -Value $legacyLines[3].Substring(2, $legacyLines[3].Length - 3)
+        $repository = Get-CodexGraftLegacyString -Value $legacyLines[5].Substring(2, $legacyLines[5].Length - 3)
+        if (-not $legacyLines[7].StartsWith('cwd = ')) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        $cwd = Get-CodexGraftLegacyString -Value $legacyLines[7].Substring(6)
+        if (-not $legacyLines[11].StartsWith('CODEX_GRAFT_CACHE_ROOT = ')) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+        $cache = Get-CodexGraftLegacyString -Value $legacyLines[11].Substring(25)
+    } else { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
     if ($cli -notmatch '^(?<parent>.+\\(?<version>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)))\\dist\\cli\.js$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
     $legacyParent = $Matches.parent; $expectedParent = (Join-Path $UserProfile '.codex\plugins\cache\codex-graft-community\codex-graft\') + $Matches.version
     if ($repository -ne $RepositoryRoot -or $cache -ne $CacheRoot -or $cwd -ne $legacyParent -or $legacyParent -cne $expectedParent) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
