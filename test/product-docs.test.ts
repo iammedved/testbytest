@@ -79,6 +79,26 @@ test("Codex App documents a project-scoped explicit-root override without cross-
   assert.match(codex, /do not set.*GRAFT_ROOT.*multiple repositories/is);
   assert.match(codex, /restart Codex App.*new task/is);
   assert.match(readme, /same-id project override/i);
+  assert.match(codex, /Configure-CodexGraftProject\.ps1[^\n]*-RepositoryRoot/);
+  assert.match(codex, /Start-CodexGraftMcp\.ps1/);
+  assert.match(codex, /-Apply/);
+  assert.match(codex, /-Rollback/);
+  assert.match(codex, /config\.toml\.codex-graft\.bak/);
+  assert.doesNotMatch(codex, /plugins[\\/]cache[^\n]*\b0\.1\.0\b/i);
+});
+
+test("benchmark documentation defines private-safe three-mode evidence and formulas", () => {
+  const benchmark = read("docs/BENCHMARKING.md");
+  for (const mode of ["without-graft", "current-graft", "candidate-graft"]) assert.match(benchmark, new RegExp(mode));
+  assert.match(benchmark, /aggregate-only/i);
+  assert.match(benchmark, /\.codex[\\/]graft-benchmark/);
+  assert.match(benchmark, /recall@K/i);
+  assert.match(benchmark, /precision@K/i);
+  assert.match(benchmark, /mean reciprocal rank|MRR/i);
+  assert.match(benchmark, /nearest-rank/i);
+  assert.match(benchmark, /three-mode evidence/i);
+  assert.match(benchmark, /do not publish|no performance claim/i);
+  assert.match(benchmark, /git[ 	]+check-ignore/i);
 });
 
 test("README development setup uses the community fork and reviewable install commands", () => {

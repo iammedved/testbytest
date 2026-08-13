@@ -11,7 +11,7 @@ test('plugin declares the independent community identity without hooks', () => {
   const ui = plugin.interface as Record<string, unknown>;
 
   assert.equal(plugin.name, 'codex-graft');
-  assert.equal(plugin.version, '0.1.0');
+  assert.equal(plugin.version, '0.1.1');
   assert.equal((plugin.author as Record<string, unknown>).name, 'iammedved');
   assert.equal(ui.displayName, 'Graft Bridge for Codex — Community');
   assert.equal(ui.developerName, 'iammedved');

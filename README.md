@@ -16,7 +16,7 @@ npx.cmd -y @openai/codex@latest plugin marketplace add (Get-Location).Path
 npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community
 ```
 
-Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community`. Do not edit plugin-cache files directly. If your Codex App build does not advertise MCP workspace roots, use the documented [same-id project override](docs/CODEX_APP.md#codex-app-fallback-when-mcp-roots-are-absent) in the trusted repository's `.codex/config.toml`; do not set one global `GRAFT_ROOT` for several projects.
+Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community`. Do not edit plugin-cache files directly. If your Codex App build does not advertise MCP workspace roots, use the documented [stable same-id project override](docs/CODEX_APP.md#codex-app-fallback-when-mcp-roots-are-absent); it installs `Start-CodexGraftMcp.ps1` through `Configure-CodexGraftProject.ps1` without a version-pinned cache path. Do not set one global `GRAFT_ROOT` for several projects.
 
 In a target repository, build only the local structural graph:
 
@@ -26,7 +26,7 @@ graft build
 graft check
 ```
 
-Structural mode is local and offline by default. `graft build --deep` is an explicit provider/network/cost choice and requires provider configuration; it is never enabled by the plugin. The plugin installs no hooks and does not change repository rule files. See [Codex App use](docs/CODEX_APP.md), [Windows lifecycle](docs/WINDOWS_UPDATES.md), [architecture](docs/ARCHITECTURE.md), and [threat model](docs/THREAT_MODEL.md).
+Structural mode is local and offline by default. `graft build --deep` is an explicit provider/network/cost choice and requires provider configuration; it is never enabled by the plugin. The plugin installs no hooks and does not change repository rule files. See [Codex App use](docs/CODEX_APP.md), [benchmarking](docs/BENCHMARKING.md), [Windows lifecycle](docs/WINDOWS_UPDATES.md), [architecture](docs/ARCHITECTURE.md), and [threat model](docs/THREAT_MODEL.md).
 
 The approved Windows setup stores source-derived graph artifacts below `D:\CodexGraft\graphs`. `CODEX_GRAFT_CACHE_ROOT` selects that absolute local root for both the plugin and standalone CLI; an explicit CLI `--dir` takes precedence. Each repository gets an opaque, deterministic SHA-256 directory, so raw repository names are not directory names. Without the variable, MCP uses `%LOCALAPPDATA%\CodexGraft\graphs`; standalone CLI retains its compatible `<repo>\graft` default. `.graft/config.json` remains ignored repository-local policy. The product does not automatically migrate or delete an existing `<repo>\graft`; verify the external graph before removing old cache data yourself.
 

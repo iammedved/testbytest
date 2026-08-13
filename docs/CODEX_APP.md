@@ -12,25 +12,16 @@ If the host does not support MCP roots and `GRAFT_ROOT` is not provided, tools r
 
 ### Codex App fallback when MCP roots are absent
 
-Some Codex App builds load bundled stdio MCP servers without advertising an MCP workspace root. For a trusted repository, bind Graft to that repository in its project configuration at `.codex/config.toml`. Declare the replacement under the same MCP identifier, `codex-graft`; Codex then overrides the bundled rootless server instead of exposing a second set of tools.
+Some Codex App builds load bundled stdio MCP servers without advertising an MCP workspace root. For a trusted repository, install the stable bridge under the same MCP identifier, `codex-graft`; Codex then overrides the bundled rootless server instead of exposing a second set of tools. Run check mode first (zero writes), inspect its bounded JSON, then apply:
 
-```toml
-[mcp_servers.codex-graft]
-command = "node"
-args = [
-  'C:\Users\you\.codex\plugins\cache\codex-graft-community\codex-graft\0.1.0\dist\cli.js',
-  "mcp",
-  'D:\path\to\repository',
-]
-cwd = 'C:\Users\you\.codex\plugins\cache\codex-graft-community\codex-graft\0.1.0'
-required = true
-tool_timeout_sec = 30
-
-[mcp_servers.codex-graft.env]
-CODEX_GRAFT_CACHE_ROOT = 'D:\CodexGraft\graphs'
+```powershell
+.\scripts\windows\Configure-CodexGraftProject.ps1 -RepositoryRoot 'D:\path\to\repository'
+.\scripts\windows\Configure-CodexGraftProject.ps1 -RepositoryRoot 'D:\path\to\repository' -Apply
 ```
 
-Use the actual installed plugin version and absolute repository path. The resulting launch is equivalent to `graft mcp <absolute-repository-path>`. Recheck the cached plugin path after a plugin update. Restart Codex App and start a new task after changing project MCP configuration; an already-running task keeps its original MCP process.
+The configurator installs `D:\CodexGraft\bridge\Start-CodexGraftMcp.ps1` with private ACLs and writes a version-independent managed `[mcp_servers.codex-graft]` block to `.codex/config.toml`. It validates and re-reads both artifacts. An exact recognized legacy block is backed up as `.codex/config.toml.codex-graft.bak`; restore that backup only with the explicit `-Apply -Rollback` operation. Foreign or ambiguous TOML fails closed.
+
+Restart Codex App and start a new task after Apply; an already-running task keeps its original MCP process. Acceptance requires exactly one `codex-graft` server, the intended repository root, successful tool listing, and a bounded context query without a root-configuration error. The stable launcher resolves an installed compatible plugin at process start, so package upgrades do not require editing a version-pinned plugin-cache path.
 
 Do not set a user-level `GRAFT_ROOT` when you work with multiple repositories: every rootless Graft server would inherit the same repository. Use one same-id project override per trusted repository instead. Verify the effective entry shows exactly one `codex-graft` server and that its final MCP argument is the intended repository before relying on graph output.
 
@@ -68,3 +59,5 @@ The cache root contains one opaque SHA-256 directory per normalized repository p
 Run `graft build` in the selected repository to create or refresh its structural graph. MCP creates a missing external structural graph on first use. `graft build --deep` is explicit and may contact the configured provider and incur cost. No hooks are enabled by product default.
 
 There is no automatic migration or deletion. An existing `<repo>/graft` is left untouched; after checking that the external graph works, remove an old cache only through a separate deliberate filesystem action. Never put credentials in prompts, receipts, or `.graft/config.json`.
+
+For local retrieval measurements, follow [Benchmarking](BENCHMARKING.md). Private suites and detailed reports stay below the selected repository's ignored `.codex/graft-benchmark/` directory.
