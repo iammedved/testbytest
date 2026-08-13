@@ -6,6 +6,12 @@ function Resolve-CodexGraftLocalPath {
     if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '[\x00-\x1f]' -or $Path -match '^[\\]{2}') { throw "$Label must be an absolute local path" }
     if (-not [IO.Path]::IsPathRooted($Path) -or $Path -notmatch '^[A-Za-z]:\\') { throw "$Label must be an absolute local path" }
     $full = [IO.Path]::GetFullPath($Path)
+    $cursor = [IO.Path]::GetPathRoot($full)
+    foreach ($part in $full.Substring($cursor.Length).TrimStart('\').Split('\')) {
+        if (-not $part) { continue }
+        $cursor = Join-Path $cursor $part
+        if ((Test-Path -LiteralPath $cursor) -and (([IO.File]::GetAttributes($cursor) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw "$Label contains a reparse point" }
+    }
     if ($MustExist -and -not (Test-Path -LiteralPath $full)) { throw "$Label does not exist" }
     if ($MustExist) {
         $cursor = [IO.Path]::GetPathRoot($full)
@@ -33,8 +39,14 @@ function New-CodexGraftBlock {
         '  "-CacheRoot",' + "`r`n" + '  ' + (& $q $CacheRoot) + ',' + "`r`n" + ']' + "`r`n" + 'cwd = ' + (& $q $BridgeRoot) + "`r`n" + 'required = true' + "`r`n" + 'tool_timeout_sec = 30' + "`r`n"
 }
 
+function Get-CodexGraftLegacyString {
+    param([Parameter(Mandatory)][string]$Value)
+    if ($Value -notmatch '^"(?<value>[^"]*)"$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    return $Matches.value.Replace('\\', '\')
+}
+
 function Get-CodexGraftConfigState {
-    param([string]$Text)
+    param([string]$Text, [string]$RepositoryRoot, [string]$CacheRoot, [string]$LauncherPath, [string]$BridgeRoot)
     $marker = '# codex-graft-project-bridge:v1'
     $markers = ([regex]::Matches($Text, [regex]::Escape($marker))).Count
     $headers = [regex]::Matches($Text, '(?m)^\[mcp_servers\.codex-graft(?:\.env)?\][ \t]*\r?$')
@@ -47,20 +59,33 @@ function Get-CodexGraftConfigState {
     if ($headers.Count -eq 2) { $base = $headers[1].Index + $headers[1].Length; $next = [regex]::Match($Text.Substring($base), '(?m)^\['); $end = if ($next.Success) { $base + $next.Index } else { $Text.Length } } else { $base = $headers[0].Index + $headers[0].Length; $next = [regex]::Match($Text.Substring($base), '(?m)^\['); $end = if ($next.Success) { $base + $next.Index } else { $Text.Length } }
     $span = $Text.Substring($start, $end - $start).TrimEnd("`r", "`n")
     if ($markers) {
-        if ($headers.Count -ne 1 -or $span -notmatch '(?s)^# codex-graft-project-bridge:v1\r?\n\[mcp_servers\.codex-graft\]\r?\ncommand = "powershell\.exe"\r?\nargs = \[.*?\]\r?\ncwd = .+?\r?\nrequired = true\r?\ntool_timeout_sec = 30$') { throw 'Unknown keys or malformed managed codex-graft block' }
+        $expected = (New-CodexGraftBlock -LauncherPath $LauncherPath -RepositoryRoot $RepositoryRoot -CacheRoot $CacheRoot -BridgeRoot $BridgeRoot).TrimEnd("`r", "`n")
+        $normalized = [regex]::Replace($span, "`r`n|`n", "`n")
+        $normalizedExpected = [regex]::Replace($expected, "`r`n|`n", "`n")
+        if ($headers.Count -ne 1 -or $normalized -cne $normalizedExpected) { throw 'Unknown keys or malformed managed codex-graft block' }
         return [pscustomobject]@{ HasOwnedBlock=$true; Legacy=$false; Start=$start; End=$end }
     }
     $legacyLines = @($span -split "`r?`n" | Where-Object { $_ -ne '' })
-    if ($headers.Count -ne 2 -or $legacyLines.Count -ne 8 -or $legacyLines[0] -ne '[mcp_servers.codex-graft]' -or $legacyLines[1] -ne 'command = "node"' -or $legacyLines[2] -notmatch '^args = \[.*dist\\+cli\.js.*"mcp".*\]$' -or $legacyLines[3] -notmatch '^cwd = .+$' -or $legacyLines[4] -ne 'required = true' -or $legacyLines[5] -ne 'tool_timeout_sec = 30' -or $legacyLines[6] -ne '[mcp_servers.codex-graft.env]' -or $legacyLines[7] -notmatch '^CODEX_GRAFT_CACHE_ROOT = .+$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    if ($headers.Count -ne 2 -or $legacyLines.Count -ne 8 -or $legacyLines[0] -ne '[mcp_servers.codex-graft]' -or $legacyLines[1] -ne 'command = "node"' -or $legacyLines[4] -ne 'required = true' -or $legacyLines[5] -ne 'tool_timeout_sec = 30' -or $legacyLines[6] -ne '[mcp_servers.codex-graft.env]') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    if ($legacyLines[2] -notmatch '^args = \[\s*(?<cli>"[^"]*")\s*,\s*"mcp"\s*,\s*(?<repository>"[^"]*")\s*\]$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    $cli = Get-CodexGraftLegacyString -Value $Matches.cli
+    $repository = Get-CodexGraftLegacyString -Value $Matches.repository
+    if ($legacyLines[3] -notmatch '^cwd = (?<cwd>"[^"]*")$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    $cwd = Get-CodexGraftLegacyString -Value $Matches.cwd
+    if ($legacyLines[7] -notmatch '^CODEX_GRAFT_CACHE_ROOT = (?<cache>"[^"]*")$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    $cache = Get-CodexGraftLegacyString -Value $Matches.cache
+    if ($cli -notmatch '^(?<parent>[A-Za-z]:\\.*\\codex-graft-community\\(?<version>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)))\\dist\\cli\.js$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    $legacyParent = $Matches.parent
+    if ($repository -ne $RepositoryRoot -or $cache -ne $CacheRoot -or $cwd -ne $legacyParent) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
     return [pscustomobject]@{ HasOwnedBlock=$false; Legacy=$true; Start=$start; End=$end }
 }
 
 function Set-CodexGraftAtomicText {
-    param([string]$Path, [string]$Text)
+    param([string]$Path, [string]$Text, [switch]$FailBeforeMove)
     $directory = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $directory)) { [IO.Directory]::CreateDirectory($directory) | Out-Null }
     $temporary = Join-Path $directory ('.codex-graft-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-    try { [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new($false)); Move-Item -LiteralPath $temporary -Destination $Path -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+    try { [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new($false)); if ($FailBeforeMove) { throw 'Atomic test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Path -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
 function Install-CodexGraftAtomicFile {
@@ -85,11 +110,12 @@ function Protect-CodexGraftBridge {
 }
 
 function Test-CodexGraftBridgeOwnership {
-    param([Parameter(Mandatory)][string]$BridgeRoot)
+    param([Parameter(Mandatory)][string]$BridgeRoot, [string]$SourceLauncher)
     $marker = Join-Path $BridgeRoot '.codex-graft-bridge-v1'; $launcher = Join-Path $BridgeRoot 'Start-CodexGraftMcp.ps1'
     if (-not (Test-Path -LiteralPath $marker) -or -not (Test-Path -LiteralPath $launcher) -or [IO.File]::ReadAllText($marker) -ne "codex-graft-bridge:v1`n") { return $false }
+    if ($SourceLauncher -and (-not [Linq.Enumerable]::SequenceEqual([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($launcher)), [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($SourceLauncher))))) { return $false }
     $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18')
-    foreach ($item in @((Get-Item -LiteralPath $BridgeRoot)) + @(Get-ChildItem -LiteralPath $BridgeRoot -Force -Recurse)) { if ($item.Name -notin @('.codex-graft-bridge-v1', 'Start-CodexGraftMcp.ps1', (Split-Path -Leaf $BridgeRoot))) { return $false }; if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }; $acl=$item.GetAccessControl(); if (-not $acl.AreAccessRulesProtected -or @($acl.Access | Where-Object { $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed }).Count) { return $false } }
+    foreach ($item in @((Get-Item -LiteralPath $BridgeRoot)) + @(Get-ChildItem -LiteralPath $BridgeRoot -Force -Recurse)) { if ($item.Name -notin @('.codex-graft-bridge-v1', 'Start-CodexGraftMcp.ps1', (Split-Path -Leaf $BridgeRoot))) { return $false }; if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }; $acl=$item.GetAccessControl(); $aces=@($acl.Access); $expectedInheritance = if ($item.PSIsContainer) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }; if (-not $acl.AreAccessRulesProtected -or $aces.Count -ne 2 -or @($aces | Where-Object { $_.IsInherited -or $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed -or (($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -ne [Security.AccessControl.FileSystemRights]::FullControl) -or $_.InheritanceFlags -ne $expectedInheritance -or $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None }).Count) { return $false } }
     return $true
 }
 

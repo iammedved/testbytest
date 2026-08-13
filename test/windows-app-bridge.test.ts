@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -251,4 +251,168 @@ test('configurator fails closed on unowned bridge content and duplicate managed 
   mkdirSync(join(roots.repository, '.codex'), { recursive: true });
   writeFileSync(join(roots.repository, '.codex', 'config.toml'), '# codex-graft:begin\n[mcp_servers.codex-graft]\n# codex-graft:end\n# codex-graft:begin\n[mcp_servers.codex-graft]\n# codex-graft:end\n');
   assert.throws(() => runConfigurator([], roots), /duplicate/i);
+});
+
+test('configurator detects a tampered owned launcher before repeat apply', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-tamper-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  runConfigurator(['-Apply'], roots);
+  writeFileSync(join(roots.bridge, 'Start-CodexGraftMcp.ps1'), 'tampered');
+  assert.throws(() => runConfigurator(['-Apply'], roots), /unowned|ownership|ACL/i);
+});
+
+test('configurator rejects every non-exact legacy parent and environment field', () => {
+  const invalidLegacy = [
+    {
+      name: 'foreign version-pinned CLI parent',
+      args: '"C:\\\\attack\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "REPOSITORY"',
+      cwd: 'C:\\\\attack\\\\0.1.0',
+      cache: 'CACHE',
+    },
+    {
+      name: 'extra launcher argument',
+      args: '"C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "REPOSITORY", "--foreign"',
+      cwd: 'C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0',
+      cache: 'CACHE',
+    },
+    {
+      name: 'wrong repository argument',
+      args: '"C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "C:\\\\foreign"',
+      cwd: 'C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0',
+      cache: 'CACHE',
+    },
+    {
+      name: 'cwd outside version parent',
+      args: '"C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "REPOSITORY"',
+      cwd: 'C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.2.0',
+      cache: 'CACHE',
+    },
+    {
+      name: 'foreign cache environment value',
+      args: '"C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "REPOSITORY"',
+      cwd: 'C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0',
+      cache: 'C:\\\\foreign-cache',
+    },
+  ];
+
+  for (const fixture of invalidLegacy) {
+    const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-legacy-reject-'));
+    const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+    mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+    mkdirSync(roots.cache, { recursive: true });
+    writeFileSync(join(roots.repository, '.codex', 'config.toml'), `[mcp_servers.codex-graft]\ncommand = "node"\nargs = [${fixture.args.replace('REPOSITORY', roots.repository)}]\ncwd = "${fixture.cwd}"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${fixture.cache.replace('CACHE', roots.cache)}"\n`);
+    assert.throws(() => runConfigurator([], roots), /exact legacy|unowned|unknown|foreign|malformed/i, fixture.name);
+  }
+});
+
+test('configurator rejects an owned bridge whose root FullControl ACE stops inheriting', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-acl-inheritance-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  runConfigurator(['-Apply'], roots);
+
+  const tamper = spawnSync(powershell, [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+    "$item = Get-Item -LiteralPath $env:CODEX_GRAFT_TEST_BRIDGE; $acl = $item.GetAccessControl(); $acl.SetAccessRuleProtection($true, $false); foreach ($rule in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($rule) }; foreach ($identity in @([Security.Principal.WindowsIdentity]::GetCurrent().User, (New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))) { $rule = New-Object Security.AccessControl.FileSystemAccessRule($identity, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.InheritanceFlags]::None, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow); [void]$acl.AddAccessRule($rule) }; $item.SetAccessControl($acl)",
+  ], { encoding: 'utf8', env: { ...process.env, CODEX_GRAFT_TEST_BRIDGE: roots.bridge } });
+  assert.equal(tamper.status, 0, tamper.stderr);
+
+  assert.throws(() => runConfigurator(['-Apply'], roots), /unowned|ownership|ACL/i);
+});
+
+test('configurator rejects a marked block with an extra launcher argument', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-marked-extra-arg-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  const launcher = join(roots.bridge, 'Start-CodexGraftMcp.ps1');
+  writeFileSync(join(roots.repository, '.codex', 'config.toml'), `# codex-graft-project-bridge:v1\n[mcp_servers.codex-graft]\ncommand = "powershell.exe"\nargs = [\n  "-NoProfile",\n  "-ExecutionPolicy",\n  "Bypass",\n  "-File",\n  '${launcher}',\n  "-RepositoryRoot",\n  '${roots.repository}',\n  "-CacheRoot",\n  '${roots.cache}',\n  "-foreign",\n]\ncwd = '${roots.bridge}'\nrequired = true\ntool_timeout_sec = 30\n`);
+  assert.throws(() => runConfigurator([], roots), /unknown|malformed|unowned|exact/i);
+});
+
+test('configurator rejects a .codex junction before config or backup can escape the repository', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-codex-junction-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  const outside = join(root, 'outside');
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  try {
+    symlinkSync(outside, join(roots.repository, '.codex'), 'junction');
+  } catch {
+    t.skip('this Windows account cannot create a junction fixture');
+    return;
+  }
+  assert.throws(() => runConfigurator(['-Apply'], roots), /reparse|\.codex|containment/i);
+  assert.equal(existsSync(join(outside, 'config.toml')), false);
+  assert.equal(existsSync(roots.bridge), false);
+});
+
+test('configurator rejects deny, foreign, missing, and weak ACLs on the installed bridge root', () => {
+  const aclCases = [
+    {
+      name: 'deny',
+      rule: '$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier(\'S-1-5-11\')), [Security.AccessControl.FileSystemRights]::ReadAndExecute, [Security.AccessControl.InheritanceFlags]::None, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Deny)))',
+    },
+    {
+      name: 'foreign',
+      rule: '$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier(\'S-1-5-11\')), [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.InheritanceFlags]::None, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)))',
+    },
+    {
+      name: 'missing SYSTEM',
+      rule: 'foreach ($ace in @($acl.Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq \'S-1-5-18\' })) { [void]$acl.RemoveAccessRuleSpecific($ace) }',
+    },
+    {
+      name: 'weak current user',
+      rule: '$me = [Security.Principal.WindowsIdentity]::GetCurrent().User; foreach ($ace in @($acl.Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $me.Value })) { [void]$acl.RemoveAccessRuleSpecific($ace) }; $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, [Security.AccessControl.FileSystemRights]::ReadAndExecute, [Security.AccessControl.InheritanceFlags]\'ContainerInherit, ObjectInherit\', [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)))',
+    },
+  ];
+  for (const aclCase of aclCases) {
+    const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-acl-negative-'));
+    const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+    mkdirSync(roots.repository, { recursive: true });
+    mkdirSync(roots.cache, { recursive: true });
+    runConfigurator(['-Apply'], roots);
+    const tamper = spawnSync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `$item = Get-Item -LiteralPath $env:CODEX_GRAFT_TEST_BRIDGE; $acl = $item.GetAccessControl(); ${aclCase.rule}; $item.SetAccessControl($acl)`], { encoding: 'utf8', env: { ...process.env, CODEX_GRAFT_TEST_BRIDGE: roots.bridge } });
+    assert.equal(tamper.status, 0, `${aclCase.name}: ${tamper.stderr}`);
+    assert.throws(() => runConfigurator(['-Apply'], roots), /unowned|ownership|ACL|access/i, aclCase.name);
+  }
+});
+
+test('configurator rejects a reparse-point migration backup before it can escape containment', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-backup-reparse-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  const config = join(roots.repository, '.codex', 'config.toml');
+  const backup = `${config}.codex-graft.bak`;
+  const outside = join(root, 'outside');
+  const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${roots.repository}"]\ncwd = "C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${roots.cache}"\n`;
+  writeFileSync(config, legacy);
+  mkdirSync(outside, { recursive: true });
+  try {
+    symlinkSync(outside, backup, 'junction');
+  } catch {
+    t.skip('this Windows account cannot create a backup junction fixture');
+    return;
+  }
+  assert.throws(() => runConfigurator(['-Apply'], roots), /reparse|backup|containment/i);
+  assert.equal(readFileSync(config, 'utf8'), legacy);
+  assert.equal(existsSync(join(outside, 'config.toml')), false);
+});
+
+test('configurator atomic test failure preserves config bytes and leaves no temporary residue', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-atomic-failure-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  runConfigurator(['-Apply'], roots);
+  const config = join(roots.repository, '.codex', 'config.toml');
+  const before = readFileSync(config, 'utf8');
+  assert.throws(() => runConfigurator(['-Apply', '-AtomicFailureForTest'], roots), /atomic test failure/i);
+  assert.equal(readFileSync(config, 'utf8'), before);
+  assert.equal(readdirSync(join(roots.repository, '.codex')).some(name => name.endsWith('.tmp')), false);
 });
