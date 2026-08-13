@@ -45,30 +45,27 @@ function Get-CodexGraftLegacyString {
     return $Matches.value.Replace('\\', '\')
 }
 
-function Test-CodexGraftTomlStructure {
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
-    $headers = @{}; $arrayDepth = 0
-    foreach ($line in ($Text -split "`r?`n")) {
-        $trimmed = $line.Trim()
-        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
-        if ($trimmed -match '^\[(?<header>[A-Za-z0-9_.-]+)\]$') {
-            if ($arrayDepth -gt 0 -or $headers.ContainsKey($Matches.header)) { throw 'Malformed or duplicate TOML table header' }
-            if ($Matches.header -like 'mcp_servers.codex-graft.*' -and $Matches.header -ne 'mcp_servers.codex-graft.env') { throw 'Foreign codex-graft TOML subsection' }
-            $headers[$Matches.header] = $true; continue
-        }
-        if ($arrayDepth -gt 0) { $value = $trimmed } else { if ($trimmed -notmatch '^[A-Za-z0-9_-]+\s*=\s*(?<value>.+)$') { throw 'Malformed TOML assignment' }; $value = $Matches.value }
-        $quotes = 0; for ($i = 0; $i -lt $value.Length; $i++) { if ($value[$i] -eq '"' -and ($i -eq 0 -or $value[$i - 1] -ne '\')) { $quotes++ } }
-        if (($quotes % 2) -ne 0) { throw 'Malformed TOML quoted value' }
-        $opens = ([regex]::Matches($value, '\[')).Count; $closes = ([regex]::Matches($value, '\]')).Count
-        $arrayDepth += ($opens - $closes)
-        if ($arrayDepth -lt 0) { throw 'Malformed TOML array' }
-    }
-    if ($arrayDepth -ne 0) { throw 'Malformed TOML array' }
+function Invoke-CodexGraftTomlValidation {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [string]$ValidatorPath, [int]$TimeoutMilliseconds = 5000)
+    try {
+        if ($TimeoutMilliseconds -lt 50 -or $TimeoutMilliseconds -gt 5000) { throw 'invalid timeout' }
+        $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
+        if (-not $ValidatorPath) { $ValidatorPath = Join-Path $PSScriptRoot 'validate-codex-toml.mjs' }
+        $validator = [IO.Path]::GetFullPath($ValidatorPath)
+        if ($validator -match '["\x00-\x1f]' -or $validator.EndsWith('\') -or -not (Test-Path -LiteralPath $validator -PathType Leaf) -or (([IO.File]::GetAttributes($validator) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'invalid helper' }
+        $allowed = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'; $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+        if (-not $validator.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase) -and -not $validator.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) { throw 'helper escapes allowed roots' }
+        $info = [Diagnostics.ProcessStartInfo]::new($node); $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+        $info.Arguments = '"' + $validator + '"'; $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
+        if (-not $process.Start()) { throw 'helper failed to start' }; $out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); $process.StandardInput.Write($Text); $process.StandardInput.Close()
+        if (-not $process.WaitForExit($TimeoutMilliseconds)) { $process.Kill($true); throw 'helper timed out' }; $stdout = $out.GetAwaiter().GetResult(); $stderr = $err.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0 -or $stdout -ne "OK`n" -or $stderr -ne '') { throw 'helper rejected input' }
+    } catch { throw 'Invalid TOML configuration' }
 }
 
 function Get-CodexGraftConfigState {
     param([string]$Text, [string]$RepositoryRoot, [string]$CacheRoot, [string]$LauncherPath, [string]$BridgeRoot, [string]$UserProfile)
-    Test-CodexGraftTomlStructure -Text $Text
+    Invoke-CodexGraftTomlValidation -Text $Text
     $marker = '# codex-graft-project-bridge:v1'
     $markers = ([regex]::Matches($Text, [regex]::Escape($marker))).Count
     $headers = [regex]::Matches($Text, '(?m)^\[mcp_servers\.codex-graft(?:\.env)?\][ \t]*\r?$')
@@ -82,7 +79,7 @@ function Get-CodexGraftConfigState {
     if (-not $markers -and $headers.Count -eq 2) { $legacyEnd = [regex]::Match($Text.Substring($headers[1].Index), '(?m)^CODEX_GRAFT_CACHE_ROOT = .+$'); if ($legacyEnd.Success) { $end = $headers[1].Index + $legacyEnd.Index + $legacyEnd.Length } }
     $rawSpan = $Text.Substring($start, $end - $start)
     $span = $rawSpan.TrimEnd("`r", "`n")
-    if (-not $markers) { $end -= ($rawSpan.Length - $span.Length) }
+    $end -= ($rawSpan.Length - $span.Length)
     if ($markers) {
         $expected = (New-CodexGraftBlock -LauncherPath $LauncherPath -RepositoryRoot $RepositoryRoot -CacheRoot $CacheRoot -BridgeRoot $BridgeRoot).TrimEnd("`r", "`n")
         $normalized = [regex]::Replace($span, "`r`n|`n", "`n")
@@ -144,4 +141,4 @@ function Test-CodexGraftBridgeOwnership {
     return $true
 }
 
-Export-ModuleMember -Function Resolve-CodexGraftLocalPath,Test-CodexGraftTestPath,ConvertTo-CodexGraftTomlString,New-CodexGraftBlock,Get-CodexGraftConfigState,Set-CodexGraftAtomicText,Install-CodexGraftAtomicFile,Protect-CodexGraftBridge,Test-CodexGraftBridgeOwnership
+Export-ModuleMember -Function Resolve-CodexGraftLocalPath,Test-CodexGraftTestPath,ConvertTo-CodexGraftTomlString,New-CodexGraftBlock,Invoke-CodexGraftTomlValidation,Get-CodexGraftConfigState,Set-CodexGraftAtomicText,Install-CodexGraftAtomicFile,Protect-CodexGraftBridge,Test-CodexGraftBridgeOwnership

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const PACKAGE_NAME = '@iammedved/codex-graft';
@@ -83,9 +83,11 @@ export async function validateCodexPackage(rootPath = process.cwd()) {
   if (closedKeys(pkg, ['name', 'version', 'description', 'keywords', 'license', 'repository', 'homepage', 'bugs', 'publishConfig', 'type', 'main', 'types', 'exports', 'bin', 'files', 'scripts', 'engines', 'dependencies', 'devDependencies'], 'package.json', errors)) {
     if (pkg.name !== PACKAGE_NAME) errors.push('package.json name must be @iammedved/codex-graft');
     if (typeof pkg.version !== 'string' || !semver.test(pkg.version)) errors.push('package.json version must be exact MAJOR.MINOR.PATCH');
-    for (const path of ['.codex-plugin', '.mcp.json', '.agents/plugins/marketplace.json', 'skills']) {
+    for (const path of ['scripts', '.codex-plugin', '.mcp.json', '.agents/plugins/marketplace.json', 'skills']) {
       if (!Array.isArray(pkg.files) || !pkg.files.includes(path)) errors.push(`package.json files must include ${path}`);
     }
+    if (pkg.dependencies?.['smol-toml'] !== '1.7.1') errors.push('package.json dependencies.smol-toml must be exact 1.7.1');
+    try { const entry = await lstat(resolve(root, 'scripts/windows/validate-codex-toml.mjs')); if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('not a regular file'); } catch { errors.push('scripts/windows/validate-codex-toml.mjs must be a regular packaged file'); }
   }
 
   if (closedKeys(plugin, ['name', 'version', 'description', 'author', 'license', 'homepage', 'repository', 'skills', 'interface', 'mcpServers'], '.codex-plugin/plugin.json', errors)) {

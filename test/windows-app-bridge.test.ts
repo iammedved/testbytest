@@ -253,7 +253,7 @@ test('configurator fails closed on unowned bridge content and duplicate managed 
   assert.throws(() => runConfigurator(['-Apply'], roots), /unowned/i);
   mkdirSync(join(roots.repository, '.codex'), { recursive: true });
   writeFileSync(join(roots.repository, '.codex', 'config.toml'), '# codex-graft:begin\n[mcp_servers.codex-graft]\n# codex-graft:end\n# codex-graft:begin\n[mcp_servers.codex-graft]\n# codex-graft:end\n');
-  assert.throws(() => runConfigurator([], roots), /duplicate/i);
+  assert.throws(() => runConfigurator([], roots), /duplicate|TOML/i);
 });
 
 test('configurator detects a tampered owned launcher before repeat apply', () => {
@@ -306,7 +306,7 @@ test('configurator rejects every non-exact legacy parent and environment field',
     mkdirSync(join(roots.repository, '.codex'), { recursive: true });
     mkdirSync(roots.cache, { recursive: true });
     writeFileSync(join(roots.repository, '.codex', 'config.toml'), `[mcp_servers.codex-graft]\ncommand = "node"\nargs = [${fixture.args.replace('REPOSITORY', roots.repository)}]\ncwd = "${fixture.cwd}"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${fixture.cache.replace('CACHE', roots.cache)}"\n`);
-    assert.throws(() => runConfigurator([], roots), /exact legacy|unowned|unknown|foreign|malformed/i, fixture.name);
+    assert.throws(() => runConfigurator([], roots), /exact legacy|unowned|unknown|foreign|malformed|TOML/i, fixture.name);
   }
 });
 

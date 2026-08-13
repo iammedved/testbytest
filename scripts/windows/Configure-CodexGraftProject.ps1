@@ -30,7 +30,8 @@ if (Test-Path -LiteralPath $backup) { [void](Resolve-CodexGraftLocalPath -Path $
 $old = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllText($config) } else { '' }
 $state = if ($Rollback) { $null } else { Get-CodexGraftConfigState -Text $old -RepositoryRoot $repository -CacheRoot $cache -LauncherPath $launcher -BridgeRoot $bridge -UserProfile $testProfile }
 $block = New-CodexGraftBlock -LauncherPath $launcher -RepositoryRoot $repository -CacheRoot $cache -BridgeRoot $bridge
-$new = if ($Rollback) { if (-not (Test-Path -LiteralPath $backup)) { throw 'Rollback backup does not exist' }; [IO.File]::ReadAllText($backup) } elseif ($state.HasOwnedBlock -or $state.Legacy) { $old.Substring(0, $state.Start) + $block + $old.Substring($state.End) } elseif ($old) { $old + $(if ($old.EndsWith("`n")) { "`r`n" } else { "`r`n`r`n" }) + $block } else { $block }
+$new = if ($Rollback) { if (-not (Test-Path -LiteralPath $backup)) { throw 'Rollback backup does not exist' }; [IO.File]::ReadAllText($backup) } elseif ($state.HasOwnedBlock -or $state.Legacy) { $old.Substring(0, $state.Start) + $block.TrimEnd("`r", "`n") + $old.Substring($state.End) } elseif ($old) { $old + $(if ($old.EndsWith("`n")) { "`r`n" } else { "`r`n`r`n" }) + $block } else { $block }
+Invoke-CodexGraftTomlValidation -Text $new
 $matches = (Test-Path -LiteralPath $config) -and ($old -eq $new)
 $bridgeInstalled = (Test-Path -LiteralPath $bridge) -and (Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher)
 if ((Test-Path -LiteralPath $bridge) -and -not $bridgeInstalled) { throw 'Bridge is unowned: ownership or ACL verification failed' }
