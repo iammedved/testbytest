@@ -82,7 +82,7 @@ function Invoke-CodexGraftTomlValidation {
                 if (-not $hasExited) {
                     try { $process.Kill() } catch { }
                     try {
-                        if (-not $process.WaitForExit(3000)) {
+                        if (-not $process.WaitForExit(1000)) {
                             try { $process.Kill() } catch { }
                             [void]$process.WaitForExit(500)
                         }

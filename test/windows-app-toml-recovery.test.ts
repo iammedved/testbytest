@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -36,11 +36,12 @@ function assertGenericFailure(shell: string, validator: string, text: string, ti
   assert.ok(Date.now() - started < 4_000, `${shell} return was not bounded`);
 }
 
-function assertPidTerminated(pidPath: string): void {
+function assertPidTerminated(pidPath: string, helperPath: string): void {
   assert.equal(existsSync(pidPath), true, 'helper must record its PID');
-  const pid = readFileSync(pidPath, 'utf8').trim();
-  const result = runPowerShell('powershell.exe', `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { exit 1 }`);
-  assert.equal(result.status, 0, `helper PID ${pid} survived wrapper cleanup`);
+  const identity = JSON.parse(readFileSync(pidPath, 'utf8')) as { pid: number; startedAtMs: number };
+  const command = `try{$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${identity.pid}' -ErrorAction Stop}catch{exit 2};$expected=${psQuote(helperPath)};if($p){if([string]::IsNullOrEmpty($p.CommandLine)){exit 3};if($p.CommandLine.IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -ge 0){exit 1}}`;
+  const result = runPowerShell('powershell.exe', command);
+  assert.equal(result.status, 0, `helper identity ${identity.pid}/${identity.startedAtMs} survived wrapper cleanup`);
 }
 
 function writeHelper(rootPath: string, name: string, body: string): string {
@@ -122,14 +123,29 @@ test('state span excludes following comments', () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
+test('PID cleanup evidence distinguishes a reused PID from the original helper identity', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-pid-identity-'));
+  try {
+    const pidPath = join(sandbox, 'pid.json');
+    writeFileSync(pidPath, JSON.stringify({ pid: process.pid, startedAtMs: 0 }));
+    assertPidTerminated(pidPath, join(sandbox, 'different-helper.mjs'));
+    const helper = writeHelper(sandbox, 'live-helper.mjs', 'setInterval(()=>{},1000);');
+    const child = spawn(process.execPath, [helper], { stdio: 'ignore' });
+    try {
+      writeFileSync(pidPath, JSON.stringify({ pid: child.pid, startedAtMs: Date.now() }));
+      assert.throws(() => assertPidTerminated(pidPath, helper), /survived wrapper cleanup/);
+    } finally { child.kill(); }
+  } finally { rmSync(sandbox, { recursive: true, force: true }); }
+});
+
 test('wrapper terminates non-reading and overflowing OS-temp helpers in both PowerShell hosts', () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-toml-wrapper-'));
   try {
     for (const helperKind of ['hang', 'flood'] as const) {
       const pidPath = join(sandbox, `${helperKind}.pid`);
       const body = helperKind === 'hang'
-        ? `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},String(process.pid));setInterval(()=>{},1000);`
-        : `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},String(process.pid));process.stdout.write('x'.repeat(65));setInterval(()=>{},1000);`;
+        ? `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()}));setInterval(()=>{},1000);`
+        : `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()}));process.stdout.write('x'.repeat(65));setInterval(()=>{},1000);`;
       const helper = writeHelper(sandbox, `${helperKind}.mjs`, body);
       for (const shell of ['powershell.exe', 'pwsh.exe']) {
         const command = `Import-Module ${psQuote(modulePath)} -Force; $text=('x' * 1048576); try { Invoke-CodexGraftTomlValidation -Text $text -ValidatorPath ${psQuote(helper)} -TimeoutMilliseconds 200; [Console]::Out.Write('NO_THROW') } catch { [Console]::Out.Write($_.Exception.Message) }`;
@@ -138,7 +154,7 @@ test('wrapper terminates non-reading and overflowing OS-temp helpers in both Pow
         assert.equal(result.status, 0, `${helperKind}/${shell}: ${result.stderr}`);
         assert.equal(result.stdout, 'Invalid TOML configuration', `${helperKind}/${shell}: ${result.stderr}`);
         assert.ok(Date.now() - started < 4_000, `${helperKind}/${shell} return was not bounded`);
-        assertPidTerminated(pidPath);
+        assertPidTerminated(pidPath, helper);
       }
     }
   } finally { rmSync(sandbox, { recursive: true, force: true }); }
