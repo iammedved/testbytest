@@ -210,12 +210,34 @@ test('configurator Apply installs one owned block and preserves unrelated TOML i
   const once = readFileSync(config, 'utf8');
   assert.equal(once.includes(unrelated), true);
   assert.equal((once.match(/\[mcp_servers\.codex-graft\]/g) ?? []).length, 1);
+  assert.equal(once.includes('# codex-graft-project-bridge:v1'), true);
+  assert.equal(once.includes(`cwd = '${roots.bridge}'`), true);
+  assert.equal(once.includes('required = true'), true);
+  assert.equal(once.includes('tool_timeout_sec = 30'), true);
   assert.equal(once.includes('GRAFT_ROOT'), false);
   assert.equal(once.includes('0.1.0'), false);
   assert.equal(existsSync(join(roots.bridge, 'Start-CodexGraftMcp.ps1')), true);
 
   runConfigurator(['-Apply'], roots);
   assert.equal(readFileSync(config, 'utf8'), once);
+});
+
+test('configurator migrates only the exact legacy env block and backs it up for rollback', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-legacy-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  const config = join(roots.repository, '.codex', 'config.toml');
+  const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${roots.repository}"]\ncwd = "C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${roots.cache}"\n`;
+  writeFileSync(config, legacy);
+  runConfigurator(['-Apply'], roots);
+  const backup = `${config}.codex-graft.bak`;
+  assert.equal(readFileSync(backup, 'utf8'), legacy);
+  const migrated = readFileSync(config, 'utf8');
+  assert.equal(migrated.includes('0.1.0'), false);
+  const rolledBack = runConfigurator(['-Rollback', '-Apply'], roots);
+  assert.equal(rolledBack.action, 'rollback');
+  assert.equal(readFileSync(config, 'utf8'), legacy);
 });
 
 test('configurator fails closed on unowned bridge content and duplicate managed sections', () => {
