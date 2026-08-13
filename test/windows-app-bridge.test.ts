@@ -133,6 +133,32 @@ test('a literal drive root remains rooted in check output', () => {
   assert.equal(check.cacheRoot, driveRoot);
 });
 
+test('a reparse-point ancestor of every supplied root is rejected before CLI execution', (t) => {
+  const outside = mkdtempSync(join(tmpdir(), 'codex-graft-root-ancestor-outside-'));
+  const junctionParent = mkdtempSync(join(tmpdir(), 'codex-graft-root-ancestor-link-'));
+  const junction = join(junctionParent, 'linked');
+  mkdirSync(join(outside, 'repository'), { recursive: true });
+  mkdirSync(join(outside, 'graphs'), { recursive: true });
+  mkdirSync(join(outside, 'plugins'), { recursive: true });
+  fixtureIn(join(outside, 'plugins'), '0.3.0');
+  try {
+    symlinkSync(outside, junction, 'junction');
+  } catch {
+    t.skip('this Windows account cannot create a junction fixture');
+    return;
+  }
+  const cases = [
+    { name: 'repository root', overrides: { repository: join(junction, 'repository') }, args: [] },
+    { name: 'cache root', overrides: { cache: join(junction, 'graphs') }, args: [] },
+    { name: 'plugin cache root', overrides: { plugins: join(junction, 'plugins') }, args: ['-Check'] },
+  ];
+  for (const hostile of cases) {
+    writeFileSync(evidence, 'not-run');
+    assert.throws(() => run(hostile.args, hostile.overrides), /reparse/i, hostile.name);
+    assert.equal(readFileSync(evidence, 'utf8'), 'not-run', hostile.name);
+  }
+});
+
 function fixtureIn(root: string, version: string): void {
   mkdirSync(join(root, version, 'dist'), { recursive: true });
   writeFileSync(join(root, version, 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version }));

@@ -20,6 +20,7 @@ function Test-ReparsePoint {
 
 function Test-DirectoryPath {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label)
+    Test-NoReparseAncestors -Path $Path -Label $Label
     Test-ReparsePoint -Path $Path -Label $Label
     if (-not ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory)) { throw "$Label must be a directory: $Path" }
 }
@@ -28,6 +29,18 @@ function Test-RegularFilePath {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label)
     Test-ReparsePoint -Path $Path -Label $Label
     if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory) { throw "$Label must be a regular file: $Path" }
+}
+
+function Test-NoReparseAncestors {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label)
+    $root = [IO.Path]::GetPathRoot($Path)
+    $relative = $Path.Substring($root.Length).TrimStart('\')
+    $current = $root
+    foreach ($component in $relative.Split('\')) {
+        if ([string]::IsNullOrWhiteSpace($component)) { continue }
+        $current = Join-Path $current $component
+        Test-ReparsePoint -Path $current -Label $Label
+    }
 }
 
 function Resolve-ClosedPath {
