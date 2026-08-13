@@ -29,6 +29,8 @@ if (Test-Path -LiteralPath $config) { [void](Resolve-CodexGraftLocalPath -Path $
 if (Test-Path -LiteralPath $backup) { [void](Resolve-CodexGraftLocalPath -Path $backup -Label 'Project config backup' -MustExist) }
 $oldBytes = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllBytes($config) } else { @() }
 $hasBom = $oldBytes.Length -ge 3 -and $oldBytes[0] -eq 0xef -and $oldBytes[1] -eq 0xbb -and $oldBytes[2] -eq 0xbf
+$backupBytes = if (Test-Path -LiteralPath $backup) { [IO.File]::ReadAllBytes($backup) } else { @() }
+$rollbackHasBom = $backupBytes.Length -ge 3 -and $backupBytes[0] -eq 0xef -and $backupBytes[1] -eq 0xbb -and $backupBytes[2] -eq 0xbf
 $old = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllText($config) } else { '' }
 $state = if ($Rollback) { $null } else { Get-CodexGraftConfigState -Text $old -RepositoryRoot $repository -CacheRoot $cache -LauncherPath $launcher -BridgeRoot $bridge -UserProfile $testProfile }
 $block = New-CodexGraftBlock -LauncherPath $launcher -RepositoryRoot $repository -CacheRoot $cache -BridgeRoot $bridge
@@ -44,7 +46,7 @@ if ($shouldApply) {
     if ($Rollback) {
         $codexDirectory = [IO.Path]::GetFullPath((Join-Path $repository '.codex')).TrimEnd('\') + '\'
         if (-not ([IO.Path]::GetFullPath($backup).StartsWith($codexDirectory, [StringComparison]::OrdinalIgnoreCase))) { throw 'Rollback backup escapes repository .codex directory' }
-        Set-CodexGraftAtomicText -Path $config -Text $new -Bom:$hasBom
+        Set-CodexGraftAtomicText -Path $config -Text $new -Bom:$rollbackHasBom
         if ([IO.File]::ReadAllText($config) -ne $new) { throw 'Rollback re-read verification failed' }
     } else {
     if (Test-Path -LiteralPath $bridge) { [void](Resolve-CodexGraftLocalPath -Path $bridge -Label 'Bridge root' -MustExist -Directory) }

@@ -57,14 +57,23 @@ function Invoke-CodexGraftTomlValidation {
         if ($validator -match '["\x00-\x1f]' -or $validator.EndsWith('\') -or -not (Test-Path -LiteralPath $validator -PathType Leaf) -or (([IO.File]::GetAttributes($validator) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'invalid helper' }
         $allowed = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'; $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
         if (($explicitValidator -and -not $validator.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) -or (-not $explicitValidator -and -not $validator.Equals((Join-Path $PSScriptRoot 'validate-codex-toml.mjs'), [StringComparison]::OrdinalIgnoreCase))) { throw 'helper escapes allowed roots' }
+        $input = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+        if ($input.Length -gt 1048576) { throw 'input exceeds bounds' }
         $info = [Diagnostics.ProcessStartInfo]::new($node); $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
         $info.Arguments = '"' + $validator + '"'; $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
-        if (-not $process.Start()) { throw 'helper failed to start' }; $deadline = [Diagnostics.Stopwatch]::StartNew(); $out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); $write = $process.StandardInput.WriteAsync($Text); [void]$write.GetAwaiter().GetResult(); $process.StandardInput.Close()
-        while (-not $process.HasExited -and $deadline.ElapsedMilliseconds -lt $TimeoutMilliseconds) { Start-Sleep -Milliseconds 10 }
-        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit(); throw 'helper timed out' }; $stdout = $out.GetAwaiter().GetResult(); $stderr = $err.GetAwaiter().GetResult()
-        if ($stdout.Length -gt 64 -or $stderr.Length -gt 4096) { throw 'helper output exceeded bounds' }
+        if (-not $process.Start()) { throw 'helper failed to start' }; $deadline = [Diagnostics.Stopwatch]::StartNew()
+        $outBuffer = New-Object byte[] 64; $errBuffer = New-Object byte[] 4096; $outChunk = New-Object byte[] 64; $errChunk = New-Object byte[] 4096
+        $outTask = $process.StandardOutput.BaseStream.ReadAsync($outChunk, 0, $outChunk.Length); $errTask = $process.StandardError.BaseStream.ReadAsync($errChunk, 0, $errChunk.Length); $writeTask = $process.StandardInput.BaseStream.WriteAsync($input, 0, $input.Length); $stdinClosed = $false; $outCount = 0; $errCount = 0; $outEof = $false; $errEof = $false
+        while ((-not $process.HasExited -or -not $outEof -or -not $errEof -or -not $stdinClosed) -and $deadline.ElapsedMilliseconds -lt $TimeoutMilliseconds) {
+            if ($writeTask.IsCompleted -and -not $stdinClosed) { [void]$writeTask.Result; $process.StandardInput.Close(); $stdinClosed = $true }
+            if ($outTask.IsCompleted -and -not $outEof) { $read = $outTask.Result; if ($read -eq 0) { $outEof = $true } else { if (($outCount + $read) -gt $outBuffer.Length) { throw 'stdout exceeds bounds' }; [Array]::Copy($outChunk, 0, $outBuffer, $outCount, $read); $outCount += $read; $outTask = $process.StandardOutput.BaseStream.ReadAsync($outChunk, 0, $outChunk.Length) } }
+            if ($errTask.IsCompleted -and -not $errEof) { $read = $errTask.Result; if ($read -eq 0) { $errEof = $true } else { if (($errCount + $read) -gt $errBuffer.Length) { throw 'stderr exceeds bounds' }; [Array]::Copy($errChunk, 0, $errBuffer, $errCount, $read); $errCount += $read; $errTask = $process.StandardError.BaseStream.ReadAsync($errChunk, 0, $errChunk.Length) } }
+            Start-Sleep -Milliseconds 5
+        }
+        if (-not $process.HasExited -or -not $outEof -or -not $errEof -or -not $stdinClosed) { throw 'helper timed out' }
+        $stdout = [Text.UTF8Encoding]::new($false, $true).GetString($outBuffer, 0, $outCount); $stderr = [Text.UTF8Encoding]::new($false, $true).GetString($errBuffer, 0, $errCount)
         if ($process.ExitCode -ne 0 -or $stdout -ne "OK`n" -or $stderr -ne '') { throw 'helper rejected input' }
-    } catch { throw 'Invalid TOML configuration' } finally { if ($null -ne $process) { $process.Dispose() } }
+    } catch { throw 'Invalid TOML configuration' } finally { if ($null -ne $process) { if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit(1000) | Out-Null }; $process.Dispose() } }
 }
 
 function Get-CodexGraftConfigState {
@@ -86,9 +95,10 @@ function Get-CodexGraftConfigState {
     $end -= ($rawSpan.Length - $span.Length)
     if ($markers) {
         $expected = (New-CodexGraftBlock -LauncherPath $LauncherPath -RepositoryRoot $RepositoryRoot -CacheRoot $CacheRoot -BridgeRoot $BridgeRoot).TrimEnd("`r", "`n")
-        $end = $start + $expected.Length
-        if ($end -gt $Text.Length) { throw 'Unknown keys or malformed managed codex-graft block' }
-        $span = $expected
+        $pattern = (($expected -split "`r`n") | ForEach-Object { [regex]::Escape($_) }) -join '\r?\n'
+        $match = [regex]::Match($Text.Substring($start), "\A$pattern")
+        if (-not $match.Success) { throw 'Unknown keys or malformed managed codex-graft block' }
+        $span = $match.Value; $end = $start + $match.Length
         $normalized = [regex]::Replace($span, "`r`n|`n", "`n")
         $normalizedExpected = [regex]::Replace($expected, "`r`n|`n", "`n")
         if ($headers.Count -ne 1 -or $normalized -cne $normalizedExpected) { throw 'Unknown keys or malformed managed codex-graft block' }
