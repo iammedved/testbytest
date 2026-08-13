@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "codex-graft": {
+      "command": "node",
+      "args": ["./dist/cli.js", "mcp"],
+      "cwd": ".",
+      "env_vars": ["GRAFT_ROOT", "CODEX_GRAFT_CACHE_ROOT"],
+      "tool_timeout_sec": 30
+    }
+  }
+}

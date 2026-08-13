@@ -26,6 +26,11 @@ export function toTokens(chars: number): number {
   return Math.round(chars / 4);
 }
 
+/** Machine-consumed savings markers must not depend on the host locale. */
+export function formatSavingsNumber(value: number): string {
+  return String(Math.trunc(value));
+}
+
 /** path → char size, from the file nodes the build sized. Skips nodes with no
  * `chars` (pre-upgrade graphs), so an old index just yields a smaller baseline
  * rather than a wrong one. */
@@ -74,9 +79,9 @@ export function savingsLine(body: string, saved: Savings | undefined): string {
   const delta = base - pack;
   const pct = Math.round((delta / base) * 100);
   return (
-    `[graft] tokens saved ≈ ${delta.toLocaleString()} (${pct}%) — this output ≈ ` +
-    `${pack.toLocaleString()} tok vs reading the ${saved.files} file(s) it covers whole ≈ ` +
-    `${base.toLocaleString()} tok (estimate).` +
+    `[graft] tokens saved ≈ ${formatSavingsNumber(delta)} (${pct}%) — this output ≈ ` +
+    `${formatSavingsNumber(pack)} tok vs reading the ${saved.files} file(s) it covers whole ≈ ` +
+    `${formatSavingsNumber(base)} tok (estimate).` +
     SAVINGS_TURN_NUDGE
   );
 }

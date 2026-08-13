@@ -78,6 +78,7 @@ test("ensureFreshGraph picks up an uncommitted edit before the query sees the gr
 
   const r = await ensureFreshGraph(d);
   assert.equal(r.refreshed, true);
+  assert.equal(r.status, "refreshed");
   assert.deepEqual(r.drift?.changed, ["src/math.ts"]);
   assert.equal(hasSymbol(d, "src/math.ts#mul"), true);
   assert.match(refreshNote(r) ?? "", /^\[graft\] refreshed the graph \(1 file changed\)/);
@@ -89,6 +90,7 @@ test("ensureFreshGraph is a no-op on a clean tree", async () => {
   const before = readFileSync(wiringPath(outOf(d)), "utf8");
   const r = await ensureFreshGraph(d);
   assert.equal(r.refreshed, false);
+  assert.equal(r.status, "fresh");
   assert.equal(refreshNote(r), null, "silence when there is nothing to say");
   assert.equal(readFileSync(wiringPath(outOf(d)), "utf8"), before, "the graph is not even rewritten");
 });
@@ -110,7 +112,18 @@ test("ensureFreshGraph does nothing when there is no graph at all", async () => 
   const d = repo();
   const r = await ensureFreshGraph(d);
   assert.equal(r.refreshed, false);
+  assert.equal(r.status, "missing");
   assert.equal(probeDrift(d, outOf(d)), null, "and it did not build one behind the user's back");
+});
+
+test("an early refresh failure with no graph reports missing rather than stale fallback", async () => {
+  const d = repo();
+  const invalidContext = join(d, "not-a-directory");
+  writeFileSync(invalidContext, "file");
+  const r = await ensureFreshGraph(d, { contextDir: invalidContext });
+  assert.equal(r.refreshed, false);
+  assert.equal(r.status, "missing");
+  assert.match(r.note ?? "", /graph refresh skipped/);
 });
 
 test("GRAFT_NO_REFRESH and { disabled } both short-circuit", async () => {
@@ -122,6 +135,7 @@ test("GRAFT_NO_REFRESH and { disabled } both short-circuit", async () => {
   assert.equal(off.refreshed, false);
   const flagged = await ensureFreshGraph(d, { disabled: true });
   assert.equal(flagged.refreshed, false);
+  assert.equal(flagged.status, "disabled");
   assert.equal(hasSymbol(d, "src/math.ts#X"), false, "the graph must be untouched");
 
   const on = await ensureFreshGraph(d);

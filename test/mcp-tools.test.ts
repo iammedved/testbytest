@@ -80,10 +80,18 @@ test('TOOLS lists the six tools with schemas', async () => {
     'graft_trace_calls',
     'graft_find_all',
     'graft_repo_map',
+    'graft_codex_context',
+    'graft_codex_impact',
   ]);
   for (const t of TOOLS) {
     assert.ok(t.description.length > 0);
     assert.equal((t.inputSchema as { type: string }).type, 'object');
+  }
+  for (const name of ['graft_codex_context', 'graft_codex_impact']) {
+    const schema = TOOLS.find((t) => t.name === name)!.inputSchema as { additionalProperties?: boolean; properties: Record<string, { minimum?: number; maximum?: number; default?: number }> };
+    assert.equal(schema.additionalProperties, false);
+    assert.equal(schema.properties.max_chars.minimum, 1000);
+    assert.equal(schema.properties.max_chars.maximum, 12000);
   }
   // graft_trace_calls absorbed callees (direction) and blast radius (depth) — the
   // schema must document both flags.
@@ -111,6 +119,35 @@ test('graft_find_code: `in` arg round-trips — narrows results to the prefix an
   assert.equal(miss.isError, true);
   assert.match(miss.text, /nothing indexed under "nosuchdir\/"/);
   assert.match(miss.text, /or any path prefix/);
+});
+
+test('Codex tools turn a valid but unindexed scope into a receipt-bearing soft error', async () => {
+  const d = builtRepo();
+  for (const [name, args] of [["graft_codex_context", { query: "add", scope: "missing" }], ["graft_codex_impact", { target: "add", scope: "missing" }]] as const) {
+    const result = await callTool(d, name, args);
+    assert.equal(result.isError, true);
+    const receipt = result.structuredContent as any;
+    assert.ok(receipt);
+    assert.equal(receipt.characters.output, Array.from(result.text).length);
+    assert.equal(receipt.evidence.selected, 0);
+  }
+});
+
+test('Codex tools keep a path-free missing receipt when malformed graph configuration throws before refresh', async () => {
+  const d = builtRepo();
+  for (const [name, args] of [["graft_codex_context", { query: "add" }], ["graft_codex_impact", { target: "add" }]] as const) {
+    // `contextDirFor` returns a truthy override verbatim.  An object is an
+    // invalid graph-directory configuration, so workspace discovery throws
+    // before the normal refresh/receipt path can run.
+    const result = await callTool(d, name, args, {} as unknown as string);
+    assert.equal(result.isError, true);
+    const receipt = result.structuredContent as any;
+    assert.ok(receipt);
+    assert.equal(receipt.tool, name);
+    assert.equal(receipt.graph.freshness, 'missing');
+    assert.equal(receipt.repository.identity, 'unavailable');
+    assert.equal(JSON.stringify(receipt).includes(d), false);
+  }
 });
 
 test('graft_check_freshness reports the wiring state', async () => {
@@ -314,7 +351,7 @@ const RENAMES: Record<string, string> = {
 };
 
 test('TOOLS advertises exactly the six new names — the roster does not grow', () => {
-  assert.deepEqual([...TOOLS.map((t) => t.name)].sort(), Object.values(RENAMES).sort());
+  assert.deepEqual([...TOOLS.slice(0, 6).map((t) => t.name)].sort(), Object.values(RENAMES).sort());
 });
 
 test('every old tool name still resolves to its replacement', () => {

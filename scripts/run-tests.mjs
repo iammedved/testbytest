@@ -33,6 +33,10 @@ if (files.length === 0) {
 const result = spawnSync(process.execPath, ["--import", "tsx", "--test", ...files], {
   cwd: repoRoot,
   stdio: "inherit",
+  // A developer may have the Codex plugin's persistent external cache enabled.
+  // The suite owns temporary fixtures and must never redirect their default
+  // `<fixture>/graft` paths into the user's long-lived cache.
+  env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "CODEX_GRAFT_CACHE_ROOT")),
 });
 
 if (result.error) {

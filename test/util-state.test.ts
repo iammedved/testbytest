@@ -10,10 +10,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildConfigPath, readBuildConfig, writeBuildConfig, readIncludeDirs } from "../src/util/state.js";
+import { buildConfigPath, readAdmissionPolicy, readBuildConfig, writeBuildConfig, readIncludeDirs } from "../src/util/state.js";
+import { INVALID_ADMISSION_POLICY } from "../src/graph/admission.js";
 
 function fresh(): string {
   return mkdtempSync(join(tmpdir(), "graft-buildconfig-"));
@@ -41,4 +42,14 @@ test("readIncludeDirs turns a persisted list into a Set; an empty persisted list
 
   writeBuildConfig(d, { includeDirs: [] });
   assert.equal(readIncludeDirs(d), undefined, "an empty list must read exactly like no list at all");
+});
+
+test("malformed admission config has an explicit fail-closed sentinel without rewriting local config", () => {
+  const d = fresh();
+  mkdirSync(join(d, ".graft"));
+  const path = buildConfigPath(d);
+  writeFileSync(path, JSON.stringify({ admission: { allowPaths: ["../escape.ts"] } }));
+  const before = readFileSync(path, "utf8");
+  assert.equal(readAdmissionPolicy(d), INVALID_ADMISSION_POLICY);
+  assert.equal(readFileSync(path, "utf8"), before);
 });

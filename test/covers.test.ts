@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import matter from "gray-matter";
+import { parseFrontmatter } from "../src/util/frontmatter.js";
 import { buildContext } from "../src/context/build.js";
 import { buildGraph } from "../src/graph/build.js";
 import { fakeProviders } from "./helpers.js";
@@ -29,7 +29,7 @@ test("wiring build backfills covers: onto concept nodes", async () => {
     await buildContext(dir, { model: "fake", ...fakeProviders() });
     await buildGraph(dir); // $0, no LLM — still writes cards + covers
 
-    const fm = matter(readFileSync(join(dir, "graft", "auth-service.md"), "utf8")).data;
+    const fm = parseFrontmatter(readFileSync(join(dir, "graft", "auth-service.md"), "utf8")).data;
     assert.ok(Array.isArray(fm.covers), "covers should be an array");
     const login = fm.covers.find((c: { symbol: string }) => c.symbol === "login");
     assert.ok(login, "covers should include the login function");
@@ -45,9 +45,9 @@ test("patching covers preserves the node's body and other frontmatter", async ()
   try {
     await buildContext(dir, { model: "fake", ...fakeProviders() });
     const path = join(dir, "graft", "auth-service.md");
-    const before = matter(readFileSync(path, "utf8"));
+    const before = parseFrontmatter(readFileSync(path, "utf8"));
     await buildGraph(dir);
-    const after = matter(readFileSync(path, "utf8"));
+    const after = parseFrontmatter(readFileSync(path, "utf8"));
 
     // Body (Summary + Related + human notes) is untouched.
     assert.equal(after.content, before.content);

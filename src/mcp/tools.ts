@@ -22,14 +22,22 @@ import {
   federateGrep,
   federateMap,
   readWorkspace,
+  isWorkspaceBuildRoot,
+  writeWorkspace,
 } from '../graph/workspace.js';
+import { discoverWorkspaceChildren } from '../graph/scopes.js';
+import { isExternalCacheConfigured } from '../context/external-cache.js';
 import type { NodeV1 } from '../graph/types.js';
+import { codexContext, validateContextArgs } from '../codex/context.js';
+import { codexImpact, validateImpactArgs } from '../codex/impact.js';
+import { buildErrorReceipt, buildUnconfiguredReceipt } from '../codex/receipt.js';
 
 export interface ToolDef {
   name: string;
   description: string;
   inputSchema: object;
 }
+export interface ToolResult { text: string; isError: boolean; structuredContent?: object; }
 
 const NO_GRAPH = 'no graph found — run `graft build` first';
 
@@ -121,6 +129,8 @@ export const TOOLS: ToolDef[] = [
       },
     },
   },
+  { name: 'graft_codex_context', description: 'Bounded Codex-oriented context pack with an honest receipt.', inputSchema: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', minLength: 1, maxLength: 240 }, scope: { type: 'string', minLength: 1, maxLength: 240 }, limit: { type: 'integer', minimum: 1, maximum: 12, default: 6 }, max_chars: { type: 'integer', minimum: 1000, maximum: 12000, default: 6000 } }, required: ['query'] } },
+  { name: 'graft_codex_impact', description: 'Bounded inbound/outbound dependency impact with an honest receipt.', inputSchema: { type: 'object', additionalProperties: false, properties: { target: { type: 'string', minLength: 1, maxLength: 512 }, direction: { type: 'string', enum: ['in', 'out'], default: 'in' }, depth: { type: 'integer', minimum: 1, maximum: 4, default: 2 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 40 }, max_chars: { type: 'integer', minimum: 1000, maximum: 12000, default: 6000 }, scope: { type: 'string', minLength: 1, maxLength: 240 } }, required: ['target'] } },
 ];
 
 /** Render every resolved match's header + edge report (or the loud zero-edge
@@ -230,10 +240,18 @@ export async function callTool(
   requestedName: string,
   args: Record<string, unknown>,
   dirOverride?: string,
-): Promise<{ text: string; isError: boolean }> {
+): Promise<ToolResult> {
+  const canonicalName = canonicalToolName(requestedName);
   try {
-    const name = canonicalToolName(requestedName);
-    const ws = readWorkspace(root, dirOverride);
+    const name = canonicalName;
+    let ws = readWorkspace(root, dirOverride);
+    if (!ws && dirOverride === undefined && isExternalCacheConfigured() && isWorkspaceBuildRoot(root)) {
+      const children = discoverWorkspaceChildren(root);
+      if (children.length >= 2) {
+        writeWorkspace(root, { version: 1, children });
+        ws = { version: 1, children };
+      }
+    }
     // Freshness first: an answer that cites file:line has to be about the code as
     // it is right now, including edits nobody has committed (or even saved through
     // this agent). ~3ms when nothing moved; a structural, $0 rebuild when it did.
@@ -243,12 +261,24 @@ export async function callTool(
         ? await ensureFreshChildren(root, ws.children, { contextDir: dirOverride })
         : await ensureFreshGraph(root, { contextDir: dirOverride });
       note = refreshNote(r);
+      if (name === 'graft_codex_context') {
+        const parsed = validateContextArgs(args); if ('error' in parsed) { const text = `${note ? `${note}\n` : ""}${parsed.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, 'graft_codex_context', r.status, text) }; }
+        return codexContext(root, parsed, r.status, note ? `${note}\n` : "", dirOverride);
+      }
+      if (name === 'graft_codex_impact') {
+        const parsed = validateImpactArgs(args); if ('error' in parsed) { const text = `${note ? `${note}\n` : ""}${parsed.error}`; return { text, isError: true, structuredContent: buildErrorReceipt(root, 'graft_codex_impact', r.status, text) }; }
+        return codexImpact(root, parsed, r.status, note ? `${note}\n` : "", dirOverride);
+      }
     }
     const fed = ws ? await callWorkspaceTool(root, dirOverride, name, args) : null;
     const res = fed ?? (await callSingleTool(root, name, args, dirOverride));
     return note ? { ...res, text: `${note}\n${res.text}` } : res;
   } catch (err) {
-    return { text: err instanceof Error ? err.message : String(err), isError: true };
+    const text = err instanceof Error ? err.message : String(err);
+    if (canonicalName === 'graft_codex_context' || canonicalName === 'graft_codex_impact') {
+      return { text, isError: true, structuredContent: buildUnconfiguredReceipt(canonicalName, text) };
+    }
+    return { text, isError: true };
   }
 }
 

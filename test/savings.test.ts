@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { savingsFor, savingsLine, withSavings, toTokens } from '../src/context/savings.js';
+import { formatSavingsNumber, savingsFor, savingsLine, withSavings, toTokens } from '../src/context/savings.js';
 import type { GraphV1, NodeV1 } from '../src/graph/types.js';
 
 function fileNode(path: string, chars?: number): NodeV1 {
@@ -45,16 +45,21 @@ test('savingsFor: skips files with no known size, returns undefined when none ar
 test('savingsLine: reports saved tokens and percent when the output is smaller', () => {
   const body = 'x'.repeat(40); // ≈ 10 tok
   const footer = savingsLine(body, { files: 2, baselineChars: 8000 }); // baseline ≈ 2000 tok
-  assert.match(footer, /tokens saved ≈ [\d,]+ \(\d+%\)/);
+  assert.match(footer, /tokens saved ≈ [0-9]+ \(\d+%\)/);
   assert.match(footer, /2 file\(s\)/);
   const base = toTokens(8000);
-  assert.ok(footer.includes((base - toTokens(body.length)).toLocaleString()));
+  assert.ok(footer.includes(String(base - toTokens(body.length))));
   // The nudge rides along so the agent reports the turn total without SKILL.md.
   assert.match(footer, /end of your reply/i);
   assert.match(footer, /graft saved ~N tokens this turn/);
   // The nudge must NOT introduce a second "[graft] tokens saved ≈ <n>" token —
   // the PostToolUse accumulator sums every such match, so a stray one double-counts.
-  assert.equal((footer.match(/\[graft\] tokens saved ≈ [\d,]+/g) ?? []).length, 1);
+  assert.equal((footer.match(/\[graft\] tokens saved ≈ [0-9]+/g) ?? []).length, 1);
+});
+
+test('formatSavingsNumber emits locale-independent ASCII digits', () => {
+  assert.equal(formatSavingsNumber(2181), '2181');
+  assert.equal(formatSavingsNumber(1000000), '1000000');
 });
 
 test('savingsLine: stays silent when there is nothing honest to claim', () => {
@@ -68,11 +73,11 @@ test('withSavings: puts the line on top so `head -N` and host truncation keep it
   const body = 'line1\nline2\nline3';
   const out = withSavings(body, { files: 2, baselineChars: 8000 });
   const first = out.split('\n')[0];
-  assert.match(first, /^\[graft\] tokens saved ≈ [\d,]+/);
+  assert.match(first, /^\[graft\] tokens saved ≈ [0-9]+/);
   assert.ok(out.endsWith(body), 'body follows the header verbatim');
   // Exactly one number in the whole output — a second copy would be
   // double-counted by the PostToolUse accumulator's matchAll.
-  assert.equal((out.match(/\[graft\] tokens saved ≈ [\d,]+/g) ?? []).length, 1);
+  assert.equal((out.match(/\[graft\] tokens saved ≈ [0-9]+/g) ?? []).length, 1);
 });
 
 test('withSavings: returns the body untouched when there is nothing to claim', () => {

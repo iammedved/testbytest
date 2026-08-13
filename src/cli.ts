@@ -17,6 +17,7 @@ import { buildGraphIfMissing, runInit } from "./claude/init.js";
 import { runHostsInit } from "./hosts/init.js";
 import { hostIds } from "./hosts/registry.js";
 import { contextDirFor } from "./context/node-file.js";
+import { configureExternalCacheRoot } from "./context/external-cache.js";
 import { loadGraphCached } from "./graph/load.js";
 import { ensureFreshChildren, ensureFreshGraph, refreshNote } from "./graph/refresh.js";
 import { isWorkspaceBuildRoot, readWorkspace } from "./graph/workspace.js";
@@ -57,6 +58,13 @@ interface GlobalOpts {
   apiKey?: string;
   baseUrl?: string;
 }
+
+program.hook("preAction", (_command, action) => {
+  const name = action.name();
+  if (name === "version" || name === "upgrade") return;
+  const opts = program.opts<GlobalOpts>();
+  if (!opts.dir && process.env.CODEX_GRAFT_CACHE_ROOT) configureExternalCacheRoot(process.env.CODEX_GRAFT_CACHE_ROOT);
+});
 
 /** Config drawn from the global CLI flags (env + defaults fill the rest). */
 function cliConfig(): EngineConfig {
@@ -393,7 +401,9 @@ program
   .description("Serve the graph over MCP (stdio) — exposes graft_find_code, graft_trace_calls, graft_find_all, graft_file_api, graft_repo_map and graft_check_freshness as tools")
   .argument(...DIR_ARG)
   .action(async (dirArg: string | undefined) => {
-    const dir = queryRoot(dirArg);
+    // MCP must never silently bind to the plugin process cwd.
+    const { resolveMcpRoot } = await import("./mcp/root.js");
+    const dir = dirArg === undefined ? undefined : resolveMcpRoot(dirArg) ?? "";
     const { startMcpServer } = await import("./mcp/server.js");
     const globalOpts = program.opts<{ dir?: string }>();
     startMcpServer(dir, globalOpts.dir, currentVersion);

@@ -17,7 +17,7 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { relPosix } from "../util/paths.js";
-import matter from "gray-matter";
+import { parseFrontmatter, stringifyFrontmatter } from "../util/frontmatter.js";
 import type { GraphV1, NodeV1 } from "./types.js";
 import { CACHE_DIR, readNodes } from "../context/node-file.js";
 import { GRAPH_DIR } from "./write.js";
@@ -269,7 +269,7 @@ export function writeCovers(graph: GraphV1, outDir: string): number {
   for (const entry of readdirSync(outDir)) {
     if (!entry.endsWith(".md") || entry === INDEX_FILE) continue;
     const full = join(outDir, entry);
-    const parsed = matter(readFileSync(full, "utf8"));
+    const parsed = parseFrontmatter(readFileSync(full, "utf8"));
     const sources = Array.isArray(parsed.data.sources)
       ? (parsed.data.sources as Array<{ path?: string }>)
       : [];
@@ -283,7 +283,7 @@ export function writeCovers(graph: GraphV1, outDir: string): number {
 
     // Re-stringify with covers appended last, so re-runs produce a stable diff.
     const { covers: _prev, ...rest } = parsed.data as Record<string, unknown>;
-    writeFileSync(full, matter.stringify(parsed.content, { ...rest, covers }));
+    writeFileSync(full, stringifyFrontmatter(parsed.content, { ...rest, covers }));
     enriched++;
   }
   return enriched;

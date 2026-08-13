@@ -163,8 +163,8 @@ export function lastFileScopeHint(dir: string, lastFile: string | null | undefin
 function handleToolSavings(input: any, dir: string): void {
   const blob = JSON.stringify(input?.tool_response ?? input ?? '');
   let total = 0;
-  for (const m of blob.matchAll(/\[graft\] tokens saved ≈ ([\d,]+)/g))
-    total += Number(m[1].replace(/,/g, '')) || 0;
+  for (const m of blob.matchAll(/\[graft\] tokens saved ≈ ([0-9][0-9, \u00A0\u202F]*)/g))
+    total += Number(m[1].replace(/[, \u00A0\u202F]/g, '')) || 0;
   if (total <= 0) return;
   const id = input?.session_id || 'default';
   const s = readSession(dir, id);

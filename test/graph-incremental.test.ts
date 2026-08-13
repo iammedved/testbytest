@@ -17,6 +17,7 @@ import { readAskIndex } from "../src/ask/index-file.js";
 import { readGraph, wiringPath } from "../src/graph/write.js";
 import type { GraphV1 } from "../src/graph/types.js";
 import { chmodDenialUnavailable } from "./helpers.js";
+import { listSourceFiles } from "../src/graph/source-files.js";
 
 const MATH = [
   "export function add(a: number, b: number): number {",
@@ -47,6 +48,21 @@ test("an incremental rebuild writes byte-identical wiring.json to a cold one", a
   const cold = wiringOf(d);
   await buildGraph(d);
   assert.equal(wiringOf(d), cold, "replaying cached parses must not change a single byte of the graph");
+});
+
+test("admission is shared by graph source selection and rejects secrets/generated files below the size cap", async () => {
+  const d = repo();
+  mkdirSync(join(d, "config"), { recursive: true });
+  writeFileSync(join(d, "config", ".env"), "TOKEN=not-indexed\n");
+  writeFileSync(join(d, "src", "bundle.generated.ts"), "export function generated(): void {}\n");
+  const files = listSourceFiles(d, outOf(d));
+  assert.ok(files.some((f) => f.endsWith("src\\math.ts") || f.endsWith("src/math.ts")));
+  assert.ok(!files.some((f) => f.includes(".env")));
+  assert.ok(!files.some((f) => f.includes("bundle.generated.ts")));
+  await buildGraph(d);
+  const graph = readGraph(wiringPath(outOf(d))) as GraphV1;
+  assert.ok(!graph.nodes.some((node) => node.path.includes(".env") || node.path.includes("bundle.generated.ts")));
+  assert.ok(isClean(probeDrift(d, outOf(d))!), "denied candidates cannot create probe drift");
 });
 
 test("A3: an incremental rebuild is still byte-identical to a cold one on a duplicate-name-bearing fixture", async () => {

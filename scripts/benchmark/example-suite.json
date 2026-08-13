@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "public-smoke",
+  "visibility": "public",
+  "tasks": [
+    {
+      "id": "find-mcp-server",
+      "category": "navigation",
+      "prompt": "Find the MCP server entry point",
+      "expectedFiles": ["src/mcp/server.ts"],
+      "topK": 5
+    },
+    {
+      "id": "find-windows-launcher",
+      "category": "desktop",
+      "prompt": "Find the stable Windows MCP launcher",
+      "expectedFiles": ["scripts/windows/Start-CodexGraftMcp.ps1"],
+      "topK": 5
+    }
+  ]
+}

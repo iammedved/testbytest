@@ -37,7 +37,16 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Test
         run: npm test
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Build package contract
+        run: npm run build
+
+      - name: Verify Codex plugin and skill contract
+        run: node --import tsx --test test/plugin.test.ts test/skill-contract.test.ts

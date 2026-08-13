@@ -1,17 +1,16 @@
 /**
  * Graft — public API.
  *
- * The graph is a folder of linked markdown files (`.context/`) committed to the
- * repo. Build it from code, then check it stays in sync.
+ * The structural graph is a local, regenerable cache. Build it explicitly from
+ * code, then check it stays in sync.
  *
  * @example
  * ```ts
- * import { Graft } from "@nanonets/graft";
+ * import { buildGraph, checkGraph } from "@iammedved/codex-graft";
  *
- * const engine = new Graft();
- * await engine.init(".");             // writes .context/*.md + manifest.json
+ * await buildGraph(".");               // writes the local structural graph cache
  *
- * const result = engine.check(".");   // { ok: boolean, ...drift }
+ * const result = await checkGraph("."); // { ok: boolean, ...drift }
  * if (!result.ok) process.exitCode = 1;
  * ```
  */
@@ -22,7 +21,12 @@ export { buildContext } from "./context/build.js";
 export type { BuildOptions } from "./context/build.js";
 export { checkContext, formatCheckReport } from "./context/check.js";
 export type { CheckOptions } from "./context/check.js";
+export { buildGraph } from "./graph/build.js";
+export type { GraphBuildOptions, GraphBuildResult } from "./graph/build.js";
 export { checkGraph, formatGraphCheckReport } from "./graph/check.js";
+export { buildContextReceipt } from "./codex/receipt.js";
+export { codexContext, validateContextArgs } from "./codex/context.js";
+export { codexImpact, validateImpactArgs } from "./codex/impact.js";
 export type { GraphCheckResult, GraphCheckOptions } from "./graph/check.js";
 export type { ContextNode, NodeLink, SourceRef, Manifest } from "./context/node-file.js";
 

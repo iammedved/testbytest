@@ -1,3 +1,39 @@
+# Graft Bridge for Codex — Community
+
+This is an unofficial community fork of [NanoNets/Graft](https://github.com/NanoNets/Graft). It keeps the compatible `graft` and `codex-graft` binaries while adding a Codex plugin. It is not affiliated with or endorsed by OpenAI or NanoNets. The Codex product guidance below supersedes historical upstream-oriented material later in this README.
+
+## Codex quick start (Windows PowerShell 5.1)
+
+Use a local clone as the marketplace root. Node.js 20 or newer is required. Codex App does not automatically make a global `codex` command available in `PATH`, so the commands below launch the official Codex CLI through `npx.cmd`. The MCP entrypoint is `dist/cli.js`, so build before adding the plugin. `npm.cmd ci --ignore-scripts` prevents lifecycle scripts during dependency installation; `npm.cmd run build` is the explicit, reviewable build step for the required native dependencies and TypeScript output.
+
+```powershell
+git clone https://github.com/iammedved/testbytest.git codex-graft-community
+Set-Location .\codex-graft-community
+npm.cmd ci --ignore-scripts
+npm.cmd run build
+.\scripts\windows\Configure-CodexGraftCache.ps1 -Apply
+npx.cmd -y @openai/codex@latest plugin marketplace add (Get-Location).Path
+npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community
+```
+
+Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community`. Do not edit plugin-cache files directly. If your Codex App build does not advertise MCP workspace roots, use the documented [stable same-id project override](docs/CODEX_APP.md#codex-app-fallback-when-mcp-roots-are-absent); it installs `Start-CodexGraftMcp.ps1` through `Configure-CodexGraftProject.ps1` without a version-pinned cache path. Do not set one global `GRAFT_ROOT` for several projects.
+
+In a target repository, build only the local structural graph:
+
+```powershell
+Set-Location D:\path\to\target-repository
+graft build
+graft check
+```
+
+Structural mode is local and offline by default. `graft build --deep` is an explicit provider/network/cost choice and requires provider configuration; it is never enabled by the plugin. The plugin installs no hooks and does not change repository rule files. See [Codex App use](docs/CODEX_APP.md), [benchmarking](docs/BENCHMARKING.md), [Windows lifecycle](docs/WINDOWS_UPDATES.md), [architecture](docs/ARCHITECTURE.md), and [threat model](docs/THREAT_MODEL.md).
+
+The approved Windows setup stores source-derived graph artifacts below `D:\CodexGraft\graphs`. `CODEX_GRAFT_CACHE_ROOT` selects that absolute local root for both the plugin and standalone CLI; an explicit CLI `--dir` takes precedence. Each repository gets an opaque, deterministic SHA-256 directory, so raw repository names are not directory names. Without the variable, MCP uses `%LOCALAPPDATA%\CodexGraft\graphs`; standalone CLI retains its compatible `<repo>\graft` default. `.graft/config.json` remains ignored repository-local policy. The product does not automatically migrate or delete an existing `<repo>\graft`; verify the external graph before removing old cache data yourself.
+
+## Upstream historical material (non-operational)
+
+The remainder preserves selected upstream explanation, architecture notes and benchmark context under the MIT-licensed fork history. It is **not installation or operating instructions for this fork**: use the Codex plugin workflow above, do not run its legacy initialization or hook-wiring examples, and do not treat its benchmark figures as results for this community product.
+
 <div align="center">
 
 <img src="assets/graft-hero.png" alt="Graft — open-source context layer for large codebases" width="100%"/>
@@ -5,12 +41,9 @@
 ### Turbocharge Claude Code, Cursor, Codex, Gemini & every coding agent: faster, cheaper, with contextual understanding specific to your codebase.
 
 <p>
-  <a href="https://github.com/NanoNets/Graft"><img src="https://img.shields.io/github/stars/NanoNets/Graft?style=for-the-badge&logo=github&logoColor=white&label=Star%20on%20GitHub&color=FFC83D" /></a>
-  <a href="https://graft.nanonets.ai"><img src="https://img.shields.io/badge/website-graft.nanonets.ai-546FFF?style=for-the-badge" /></a>
-  <a href="https://discord.gg/zxmKweAA29"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" /></a>
-  <a href="https://www.npmjs.com/package/@nanonets/graft"><img src="https://img.shields.io/npm/v/%40nanonets%2Fgraft?style=for-the-badge&logo=npm&logoColor=white&label=npm" /></a>
-  <a href="https://www.npmjs.com/package/@nanonets/graft"><img src="https://img.shields.io/npm/dm/%40nanonets%2Fgraft?style=for-the-badge&logo=npm&logoColor=white&label=downloads" /></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/node/v/%40nanonets%2Fgraft?style=for-the-badge&logo=nodedotjs&logoColor=white" /></a>
+  <a href="https://github.com/iammedved/testbytest"><img src="https://img.shields.io/github/stars/iammedved/testbytest?style=for-the-badge&logo=github&logoColor=white&label=Community%20fork" /></a>
+  <a href="https://www.npmjs.com/package/@iammedved/codex-graft"><img src="https://img.shields.io/npm/v/%40iammedved%2Fcodex-graft?style=for-the-badge&logo=npm&logoColor=white&label=community%20package" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/node/v/%40iammedved%2Fcodex-graft?style=for-the-badge&logo=nodedotjs&logoColor=white" /></a>
   <img src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
   <img src="https://img.shields.io/badge/License-MIT-20C997?style=for-the-badge" />
   <img src="https://img.shields.io/badge/telemetry-none-546FFF?style=for-the-badge" />
@@ -47,7 +80,7 @@
 - [Supported languages](#supported-languages)
 - [What's in a node](#whats-in-a-node)
 - [What runs where](#what-runs-where)
-- [Agent integration](#agent-integration) — [MCP server](#mcp-server) · [Claude Code (deep integration)](#claude-code-deep-integration)
+- [Historical upstream integration](#historical-upstream-agent-integration) — [MCP server](#mcp-server) · [Claude Code history](#historical-claude-code-integration)
 - [CLI](#cli)
 - [Search & orient](#search--orient-graft-grep--graft-map) (`graft grep` / `graft map`)
 - [Monorepos & multi-repo folders](#monorepos--multi-repo-folders)
@@ -58,28 +91,9 @@
 
 ---
 
-## Quick start
+## Historical quick-start note
 
-```bash
-npm install -g @nanonets/graft   # install the CLI, once
-graft init                       # build the graph + wire it into Claude Code
-```
-
-That is the whole setup. `graft init` asks which of your coding agents to wire up, builds `graft/` from your code, and drops a statusline and hooks into `.claude/`, so from the next session on Graft rides along in Claude Code: it pulls the matching nodes into each prompt and rebuilds the graph in the background after every turn. No daemon, no re-indexing to remember, nothing to run or maintain by default — the graph is just files.
-
-Nothing is written until you pick. Run `graft init --dry-run` to see every file it would touch first, or `graft init --agents claude` to skip the prompt and wire Claude Code alone.
-
-`graft build` adds `graft/` to your `.gitignore` automatically — the graph is a local, regenerable cache (like `node_modules`), not something you commit. What you share is the wiring `init` dropped into `.claude/`; each teammate runs `graft build` to generate their own graph:
-
-```bash
-git add .claude && git commit -m "wire in graft"
-```
-
-Prefer not to install globally? `npx @nanonets/graft init` works the same way.
-
-<p align="center">
-  <img src="assets/graft-terminal.png" alt="Two commands — npm install and graft init — then Graft rides along in a Claude Code session, statusline synced" width="820"/>
-</p>
+This section was replaced by the supported **Codex quick start** at the top of this README. The community product is activated through the local marketplace and `codex plugin add`; it does not install global CLIs, edit agent instruction files, or create automatic hooks. The compatible `graft` command remains available only for explicit local graph builds and checks.
 
 ---
 
@@ -243,47 +257,23 @@ See [`.env.example`](.env.example) for the full list of settings (model, base UR
 
 ---
 
-## Agent integration
+## Historical upstream agent integration
 
-One command wires Graft into the coding agents you use:
+The upstream project described one command that wired Graft into coding agents:
 
-```bash
-npx @nanonets/graft init
-# detects your agents and writes each one's native instruction file;
-# Claude Code additionally gets the live statusline + hooks below
-```
-
-On a terminal, `init` shows you every agent it knows about — flagging the ones it detected (via their config directories) and listing the exact files each would write — and wires only the ones you select. Claude Code is pre-selected; nothing else is. Selected agents get a marker-fenced Graft section in their shared instruction file — `AGENTS.md` (Codex, OpenCode and other CLIs that read it), `GEMINI.md`, `.github/copilot-instructions.md` — or a wholly-owned rule/skill file for the agents that use one: `.claude/skills/graft/SKILL.md`, `.cursor/rules/graft.mdc`, `.kiro/steering/graft.md`, `.windsurf/rules/graft.md`, `.adal/skills/graft/SKILL.md` for [AdaL](https://adal.sylph.ai). Claude Code is in the second group: `init` writes its own skill file and never touches your `CLAUDE.md`. Re-running only updates Graft's own section (or replaces the owned file) and never touches the rest of your content.
-
-With no TTY to prompt on — CI, a Dockerfile, a piped shell — `init` writes **nothing** and prints the command to run instead. Pass `--agents <ids>` or `--yes` to make a scripted run explicit.
+The original upstream workflow used an interactive initializer to edit several agent-specific files. This fork deliberately does not expose that workflow as a product instruction: use the marketplace plugin above, which keeps Codex setup explicit and does not modify project rule files.
 
 | Flag | Effect |
 |---|---|
-| `--agents <ids...>` | wire only these, no prompt — ids: `agents`, `cursor`, `gemini`, `copilot`, `kiro`, `windsurf`, `adal`, `claude` |
-| `--yes`, `-y` | skip the prompt and wire every **detected** agent |
-| `--dry-run` | print every file `init` would touch, then exit without writing |
-| `--all-agents` | write instruction files for every known agent, detected or not |
-| `--no-agents` | Claude Code wiring only; skip other agents |
-| `--list-agents` | print the known agent ids and exit |
-| `--no-mcp` | skip MCP server registration |
-| `--no-hooks` | skip hook installation |
-| `--no-global` | skip writes outside this repo (the `~/.codex/` entries below) |
+| Historical behavior | Not supported by this community Codex product |
 
-#### Writes outside the repo
+#### Community Codex boundary
 
-Selecting the `agents` host also touches your **user-level** Codex config, when `~/.codex/` exists:
-
-| Path | What changes |
-|---|---|
-| `~/.codex/config.toml` | registers the Graft MCP server (`[mcp_servers.graft]`) |
-| `~/.codex/hooks/graft/graft-hooks.cjs` | the post-edit hook shim |
-| `~/.codex/hooks.json` | a `PostToolUse` entry matching `Write\|Edit\|MultiEdit` |
-
-Both configs are user-level, so they apply to **every** repo you open with Codex, not just this one. The picker labels these `machine-wide`, `--dry-run` lists them in their own section, and `--no-global` skips them while still wiring `AGENTS.md`.
+This product does not write user-level configuration, status lines, or hook files. Plugin installation and removal stay within the supported Codex plugin commands; the project graph itself remains an ignored local cache.
 
 ### MCP server
 
-`graft init` also registers Graft's MCP server with agents that support it, so these six tools appear natively, no shell required. Claude Code gets this too: `graft init` writes the server into the project's `.mcp.json` (restart Claude Code to load it). Skip with `--no-mcp`; run it manually with `graft mcp [dir]`.
+The Codex plugin registers the MCP server through its manifest, so the tools appear natively after a new Codex task starts. For a standalone compatibility CLI, run `graft mcp [dir]` explicitly; it does not edit agent configuration.
 
 | Tool | Takes | What it's for |
 |---|---|---|
@@ -296,23 +286,19 @@ Both configs are user-level, so they apply to **every** repo you open with Codex
 
 Register it by hand if your agent needs it explicit:
 
-```json
-{ "mcpServers": { "graft": { "command": "npx", "args": ["-y", "@nanonets/graft", "mcp"] } } }
-```
+The supported Codex configuration is the plugin manifest, not a hand-written MCP JSON entry or a hook installation.
 
-Where a CLI agent supports user-level `hooks.json`, `init` also installs Graft's post-edit hook — blast-radius warnings and automatic `$0` graph re-sync after edits (skip with `--no-hooks`).
+### Historical Claude Code integration
 
-### Claude Code (deep integration)
-
-`graft init` always wires up Claude Code, and Claude Code gets more than the skill file above. From then on, any Claude Code session opened in the repo gets:
+The following upstream integration behavior is preserved for historical context only and is not enabled or configured by this fork's Codex plugin:
 
 - **a live statusline** — graph size, % enriched, and a `⚠ N stale` warning when the code has moved ahead of the graph
 - **auto-sync** — every graft query brings the graph up to date first, so an answer always describes the code as it is right now, uncommitted edits included. A query refreshes only what it reads; the markdown under `graft/` is refreshed by the background rebuild at the end of a turn that touched code. Both are structural and `$0` — auto-sync never calls the LLM on its own
 - **context on tap** — each prompt pulls the matching nodes into the session; editing a file surfaces what depends on it ("blast radius"); new sessions start with the repo map
 
 <p align="center">
-  <img src="assets/graft-hooks-demo.gif" alt="How Claude Code hooks wire graft in: install, graft init, then the hooks loop (session start, user prompt, post tool use, stop) keeps the graph built, read, and committed automatically" width="820"/>
-  <br/><sub>install → init → hooks keep the graph fresh every session</sub>
+  <img src="assets/graft-hooks-demo.gif" alt="Historical upstream demonstration of automatic graph synchronization" width="820"/>
+  <br/><sub>historical upstream automation; not enabled by this Codex plugin</sub>
 </p>
 
 <p align="center">
@@ -320,7 +306,7 @@ Where a CLI agent supports user-level `hooks.json`, `init` also installs Graft's
   <br/><sub>edit a file → blast radius appears inline → graph auto-resyncs → confirmed in <code>graft viz</code></sub>
 </p>
 
-`graft init` is idempotent and never clobbers your existing `.claude/settings.json` — it merges its blocks and leaves the rest alone. Want the LLM summaries too? Run `graft build --deep` (with a key) whenever you like; auto-sync will never do it for you.
+For this community product, run `graft build --deep` only as an explicit provider-backed choice; it never runs automatically.
 
 ---
 
@@ -360,17 +346,9 @@ graft check --json                   # print the drift report as JSON
 graft viz [dir]                      # see the graph: serves an interactive viewer on localhost
 graft viz --port 5000 --no-open      # pick a port; don't auto-open the browser
 
-graft init [dir]                     # pick which agents to wire (prompts on a terminal; writes nothing until you choose)
-graft init --dry-run                 # list every file it would touch, then exit
-graft init --agents cursor kiro      # wire only these agents, no prompt (ids: agents, cursor, gemini, copilot, kiro, windsurf, adal, claude)
-graft init --yes                     # no prompt; wire every detected agent
-graft init --no-global               # skip writes outside this repo (~/.codex/ config + hooks)
-graft init --no-build                # wire the files only; don't build the graph
-graft init --all-agents              # wire every known agent, detected or not
-graft init --list-agents             # list known agent ids and exit
-
 graft version                        # print the installed + latest published npm version
-graft upgrade                        # npm install -g the latest published version
+
+# Codex integration is installed through the marketplace plugin at the top of this README.
 
 # global
 graft --dir <path>                   # use a context dir other than <repo>/graft
@@ -433,10 +411,9 @@ Graft handles two shapes without any config:
 Either way, narrow to one sub-project with `graft ask "<task>" --in <scope>/`
 once you know where you're working.
 
-`graft init` at the parent of a multi-repo folder wires **every child repo too**,
-not just the parent — an agent session opens at a repo root and reads its
-instruction files from there, so each child needs its own. A session started in
-the parent gets the federated view; one started in a child sees that repo alone.
+For this Codex plugin, multi-repository workspaces never fan out by default.
+Choose an explicit known child scope when a tool needs one; a session started in
+the parent does not gain a federated view or modify child repositories.
 
 Commands also find the graph from a subdirectory: with no `[dir]` argument they
 walk up to the nearest `graft/`, so `graft ask` works from `src/deep/inside/`
@@ -528,7 +505,7 @@ Each PR was reset to its base commit; graft's diff was scored against the files 
 <details>
 <summary><b>Method</b></summary>
 
-Two clones of PocketBase at the same commit: one wired with `graft init`, one untouched and verified graft-free. Each task run headless (`claude -p`, Claude Opus) with an empty MCP config. Understanding questions were graded by whether the answer pointed to the right files and functions; PR tasks were scored on whether the agent's diff touched the same files as the merged PR. Every transcript was audited to confirm graft was actually used in the graft arm and absent from the standard arm.
+Two clones of PocketBase at the same commit: one used the upstream integration and one was untouched and verified graph-free. Each task ran headless (`claude -p`, Claude Opus) with an empty MCP config. Understanding questions were graded by whether the answer pointed to the right files and functions; PR tasks were scored on whether the agent's diff touched the same files as the merged PR. Every transcript was audited to confirm the upstream graph was actually used in the graph arm and absent from the standard arm.
 
 </details>
 
@@ -536,13 +513,14 @@ Two clones of PocketBase at the same commit: one wired with `graft init`, one un
 
 ## Development
 
-```bash
-git clone https://github.com/NanoNets/context-graph-engine.git && cd context-graph-engine
-npm install
-npm run build
-npm test
+```powershell
+git clone https://github.com/iammedved/testbytest.git codex-graft-community
+Set-Location .\codex-graft-community
+npm.cmd ci --ignore-scripts
+npm.cmd run build
+npm.cmd test
 
-npm run cli -- build --deep .      # run the CLI from source
+npm.cmd run cli -- build .          # run the local structural CLI from source
 ```
 
 ---
