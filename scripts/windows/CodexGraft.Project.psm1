@@ -154,17 +154,17 @@ function Get-CodexGraftConfigState {
 }
 
 function Set-CodexGraftAtomicText {
-    param([string]$Path, [string]$Text, [switch]$Bom, [switch]$FailBeforeMove)
+    param([string]$Path, [string]$Text, [switch]$Bom, [switch]$FailBeforeMove, [string]$ProtectedRoot)
     $directory = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $directory)) { [IO.Directory]::CreateDirectory($directory) | Out-Null }
     $temporary = Join-Path $directory ('.codex-graft-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-    try { [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new([bool]$Bom)); if ($FailBeforeMove) { throw 'Atomic test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Path -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+    try { [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new([bool]$Bom)); if ($ProtectedRoot) { Protect-CodexGraftBridge -BridgeRoot $ProtectedRoot }; if ($FailBeforeMove) { throw 'Atomic test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Path -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
 function Install-CodexGraftAtomicFile {
-    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination, [switch]$FailBeforeMove)
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination, [switch]$FailBeforeMove, [string]$ProtectedRoot)
     $temporary = Join-Path (Split-Path -Parent $Destination) ('.codex-graft-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-    try { [IO.File]::Copy($Source, $temporary, $true); if ($FailBeforeMove) { throw 'Atomic launcher test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Destination -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+    try { [IO.File]::Copy($Source, $temporary, $true); if ($ProtectedRoot) { Protect-CodexGraftBridge -BridgeRoot $ProtectedRoot }; if ($FailBeforeMove) { throw 'Atomic launcher test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Destination -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
 function Get-CodexGraftAcl {
@@ -194,14 +194,47 @@ function Protect-CodexGraftBridge {
     }
 }
 
+function Get-CodexGraftFileSha256 {
+    param([Parameter(Mandatory)][string]$Path)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($algorithm.ComputeHash([IO.File]::ReadAllBytes($Path)))).Replace('-', '').ToLowerInvariant() }
+    finally { $algorithm.Dispose() }
+}
+
+function New-CodexGraftBridgeMarker {
+    param([Parameter(Mandatory)][string[]]$Sha256)
+    $hashes = @($Sha256 | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
+    if ($hashes.Count -lt 1 -or $hashes.Count -gt 2 -or @($hashes | Where-Object { $_ -notmatch '^[0-9a-f]{64}$' }).Count) { throw 'Bridge marker hashes are invalid' }
+    return "codex-graft-bridge:v2`n" + (($hashes | ForEach-Object { "sha256=$_" }) -join "`n") + "`n"
+}
+
+function Get-CodexGraftBridgeMarkerHashes {
+    param([Parameter(Mandatory)][string]$Marker, [string[]]$LegacyLauncherSha256 = @())
+    $text = [IO.File]::ReadAllText($Marker)
+    if ($text -eq "codex-graft-bridge:v1`n") {
+        $legacy = @($LegacyLauncherSha256 | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
+        if ($legacy.Count -lt 1 -or @($legacy | Where-Object { $_ -notmatch '^[0-9a-f]{64}$' }).Count) { return @() }
+        return $legacy
+    }
+    if ($text.Contains("`r")) { return @() }
+    $lines = @($text.Split("`n"))
+    if ($lines.Count -lt 3 -or $lines.Count -gt 4 -or $lines[0] -ne 'codex-graft-bridge:v2' -or $lines[-1] -ne '') { return @() }
+    $hashes = @($lines[1..($lines.Count - 2)] | ForEach-Object { if ($_ -match '^sha256=([0-9a-f]{64})$') { $Matches[1] } else { return } })
+    if ($hashes.Count -ne ($lines.Count - 2) -or @($hashes | Select-Object -Unique).Count -ne $hashes.Count) { return @() }
+    return $hashes
+}
+
 function Test-CodexGraftBridgeOwnership {
-    param([Parameter(Mandatory)][string]$BridgeRoot, [string]$SourceLauncher)
+    param([Parameter(Mandatory)][string]$BridgeRoot, [string]$SourceLauncher, [string[]]$LegacyLauncherSha256 = @())
     $marker = Join-Path $BridgeRoot '.codex-graft-bridge-v1'; $launcher = Join-Path $BridgeRoot 'Start-CodexGraftMcp.ps1'
-    if (-not (Test-Path -LiteralPath $marker) -or -not (Test-Path -LiteralPath $launcher) -or [IO.File]::ReadAllText($marker) -ne "codex-graft-bridge:v1`n") { return $false }
-    if ($SourceLauncher -and (-not [Linq.Enumerable]::SequenceEqual([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($launcher)), [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($SourceLauncher))))) { return $false }
+    if (-not (Test-Path -LiteralPath $marker) -or -not (Test-Path -LiteralPath $launcher)) { return $false }
+    $launcherHash = Get-CodexGraftFileSha256 -Path $launcher
+    $markerHashes = @(Get-CodexGraftBridgeMarkerHashes -Marker $marker -LegacyLauncherSha256 $LegacyLauncherSha256)
+    if ($launcherHash -notin $markerHashes) { return $false }
+    if ($SourceLauncher -and $launcherHash -ne (Get-CodexGraftFileSha256 -Path $SourceLauncher)) { return $false }
     $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18')
     foreach ($item in @((Get-Item -LiteralPath $BridgeRoot)) + @(Get-ChildItem -LiteralPath $BridgeRoot -Force -Recurse)) { if ($item.Name -notin @('.codex-graft-bridge-v1', 'Start-CodexGraftMcp.ps1', (Split-Path -Leaf $BridgeRoot))) { return $false }; if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }; $acl=Get-CodexGraftAcl -Item $item; $aces=@($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])); $expectedInheritance = if ($item.PSIsContainer) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }; if (-not $acl.AreAccessRulesProtected -or $aces.Count -ne 2 -or @($aces | Where-Object { $_.IsInherited -or $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed -or (($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -ne [Security.AccessControl.FileSystemRights]::FullControl) -or $_.InheritanceFlags -ne $expectedInheritance -or $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None }).Count) { return $false } }
     return $true
 }
 
-Export-ModuleMember -Function Resolve-CodexGraftLocalPath,Test-CodexGraftTestPath,ConvertTo-CodexGraftTomlString,New-CodexGraftBlock,Invoke-CodexGraftTomlValidation,Get-CodexGraftConfigState,Set-CodexGraftAtomicText,Install-CodexGraftAtomicFile,Protect-CodexGraftBridge,Test-CodexGraftBridgeOwnership
+Export-ModuleMember -Function Resolve-CodexGraftLocalPath,Test-CodexGraftTestPath,ConvertTo-CodexGraftTomlString,New-CodexGraftBlock,Invoke-CodexGraftTomlValidation,Get-CodexGraftConfigState,Set-CodexGraftAtomicText,Install-CodexGraftAtomicFile,Protect-CodexGraftBridge,Get-CodexGraftFileSha256,New-CodexGraftBridgeMarker,Test-CodexGraftBridgeOwnership

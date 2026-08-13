@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -527,4 +528,73 @@ test('configurator rejects a weak launcher descendant ACL and atomic launcher fa
   assert.throws(() => runConfigurator(['-Apply', '-AtomicLauncherFailureForTest'], roots), /atomic launcher test failure/i); assert.equal(readFileSync(launcher, 'utf8'), before); assert.equal(readdirSync(roots.bridge).some(name => name.endsWith('.tmp')), false);
   const tamper = spawnSync(powershell, ['-NoProfile', '-Command', "$i=Get-Item -LiteralPath $env:P;$a=$i.GetAccessControl();$m=[Security.Principal.WindowsIdentity]::GetCurrent().User;foreach($r in @($a.Access|?{$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $m.Value})){[void]$a.RemoveAccessRuleSpecific($r)};$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($m,[Security.AccessControl.FileSystemRights]::ReadAndExecute,[Security.AccessControl.InheritanceFlags]::None,[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow)));$i.SetAccessControl($a)"], { encoding: 'utf8', env: { ...process.env, P: launcher } });
   assert.equal(tamper.status, 0, tamper.stderr); assert.throws(() => runConfigurator([], roots), /unowned|ownership|ACL/i); assert.throws(() => runConfigurator(['-Apply'], roots), /unowned|ownership|ACL/i);
+});
+
+test('configurator upgrades only a hash-bound owned bridge and migrates the legacy marker', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-bridge-upgrade-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  const oldSource = join(root, 'old-launcher.ps1');
+  const newSource = join(root, 'new-launcher.ps1');
+  const finalSource = join(root, 'final-launcher.ps1');
+  const oldBytes = '[CmdletBinding()] param() "old"\n';
+  const newBytes = '[CmdletBinding()] param() "new"\n';
+  const finalBytes = '[CmdletBinding()] param() "final"\n';
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  writeFileSync(oldSource, oldBytes);
+  writeFileSync(newSource, newBytes);
+  writeFileSync(finalSource, finalBytes);
+
+  runConfigurator(['-Apply', '-TestSourceLauncher', oldSource], roots);
+  const launcher = join(roots.bridge, 'Start-CodexGraftMcp.ps1');
+  const marker = join(roots.bridge, '.codex-graft-bridge-v1');
+  const oldHash = createHash('sha256').update(oldBytes).digest('hex');
+  assert.match(readFileSync(marker, 'utf8'), new RegExp(`^codex-graft-bridge:v2\\nsha256=${oldHash}\\n$`));
+
+  writeFileSync(marker, 'codex-graft-bridge:v1\n');
+  assert.throws(
+    () => runConfigurator(['-TestSourceLauncher', newSource], roots),
+    /unowned|ownership/i,
+  );
+  const check = runConfigurator([
+    '-TestSourceLauncher', newSource, '-TestLegacyLauncherSha256', oldHash,
+  ], roots);
+  assert.equal(check.bridgeInstalled, false);
+  assert.equal(check.bridgeUpgradeRequired, true);
+  assert.equal(readFileSync(launcher, 'utf8'), oldBytes);
+
+  const applied = runConfigurator([
+    '-Apply', '-TestSourceLauncher', newSource, '-TestLegacyLauncherSha256', oldHash,
+  ], roots);
+  const newHash = createHash('sha256').update(newBytes).digest('hex');
+  assert.equal(applied.bridgeInstalled, true);
+  assert.equal(applied.bridgeUpgradeRequired, false);
+  assert.equal(readFileSync(launcher, 'utf8'), newBytes);
+  assert.equal(readFileSync(marker, 'utf8'), `codex-graft-bridge:v2\nsha256=${newHash}\n`);
+
+  assert.throws(
+    () => runConfigurator(['-Apply', '-TestSourceLauncher', finalSource, '-TransitionMarkerFailureForTest'], roots),
+    /transition marker test failure/i,
+  );
+  assert.equal(readFileSync(launcher, 'utf8'), newBytes);
+  assert.equal(runConfigurator(['-Apply', '-TestSourceLauncher', finalSource], roots).bridgeInstalled, true);
+
+  writeFileSync(newSource, '[CmdletBinding()] param() "newer"\n');
+  assert.throws(
+    () => runConfigurator(['-Apply', '-TestSourceLauncher', newSource, '-FinalMarkerFailureForTest'], roots),
+    /final marker test failure/i,
+  );
+  assert.equal(readFileSync(launcher, 'utf8'), '[CmdletBinding()] param() "newer"\n');
+  assert.equal(runConfigurator(['-Apply', '-TestSourceLauncher', newSource], roots).bridgeInstalled, true);
+});
+
+test('configurator refuses every test seam when any operational root is outside OS temp', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-test-seam-boundary-'));
+  const result = spawnSync(powershell, [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', configurator,
+    '-RepositoryRoot', process.cwd(), '-CacheRoot', cacheRoot, '-BridgeRoot', join(root, 'bridge'),
+    '-AllowTestPaths', '-TestLegacyLauncherSha256', 'a'.repeat(64),
+  ], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /test seams.*OS temp/i);
 });
