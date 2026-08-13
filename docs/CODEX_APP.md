@@ -29,6 +29,18 @@ Freshness is not completeness. A fresh graph can omit dynamic dispatch, reflecti
 
 ## Build and privacy boundary
 
-Run `graft build` in the selected repository to create its compatible ignored `graft/` cache. It is local/offline structural analysis by default. `graft build --deep` is explicit and may contact the configured provider and incur cost. No hooks are enabled by product default.
+Set an absolute local cache root before launching Codex App. This installation uses:
 
-Both the installed MCP plugin and standalone CLI currently use the ignored `graft/` cache in the target repository. `.graft/config.json` is ignored local configuration. `--dir` is an explicit standalone-CLI override; the MCP plugin does not expose a graph-directory override. An external LocalAppData/XDG cache is planned but not enabled. Never put credentials in prompts, receipts, or `.graft/config.json`.
+```powershell
+.\scripts\windows\Configure-CodexGraftCache.ps1 -Apply
+```
+
+The setup script defaults to `D:\CodexGraft\graphs`, disables inherited access, grants full control only to the current user and `SYSTEM`, verifies the result, and sets the user-level environment variable. Without `-Apply` it is check-only and performs no writes.
+
+Restart Codex App after changing the user environment. The plugin forwards `CODEX_GRAFT_CACHE_ROOT`; standalone `graft build` also honors it, while an explicit CLI `--dir` takes precedence. If the variable is absent, MCP falls back to `%LOCALAPPDATA%\CodexGraft\graphs` on Windows or the XDG/home cache on Unix; standalone CLI keeps `<repo>/graft` for compatibility.
+
+The cache root contains one opaque SHA-256 directory per normalized repository path. Graph data includes source paths, symbols, signatures, relationships, hashes, and structural fragments. It remains local: structural mode makes no network call or telemetry request. `.graft/config.json` remains ignored repository-local admission policy. Hard-secret paths are denied, but filename admission is not content DLP; never knowingly index credentials.
+
+Run `graft build` in the selected repository to create or refresh its structural graph. MCP creates a missing external structural graph on first use. `graft build --deep` is explicit and may contact the configured provider and incur cost. No hooks are enabled by product default.
+
+There is no automatic migration or deletion. An existing `<repo>/graft` is left untouched; after checking that the external graph works, remove an old cache only through a separate deliberate filesystem action. Never put credentials in prompts, receipts, or `.graft/config.json`.

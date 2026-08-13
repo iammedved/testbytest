@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -9,6 +9,7 @@ import { toolCallResponse } from '../src/mcp/server.js';
 import { resolveMcpRoot } from '../src/mcp/root.js';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { externalContextDirFor } from '../src/context/external-cache.js';
 
 test('MCP response preserves legacy shape unless structuredContent is defined', () => {
   assert.deepEqual(toolCallResponse({ text: 'legacy', isError: false }), { content: [{ type: 'text', text: 'legacy' }], isError: false });
@@ -28,7 +29,10 @@ test('MCP root accepts local native absolute paths and rejects relative or hosti
 });
 
 async function rpc(messages: object[], dir: string, expected: number): Promise<any[]> {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp', dir], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp', dir], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, CODEX_GRAFT_CACHE_ROOT: mkdtempSync(join(tmpdir(), 'graft-mcp-cache-')) },
+  });
   const responses: any[] = [];
   let buf = '';
   child.stdout.on('data', (d) => {
@@ -51,7 +55,7 @@ async function rpc(messages: object[], dir: string, expected: number): Promise<a
 test('rootless Codex tools return configuration receipts over stdio', async () => {
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, GRAFT_ROOT: '' },
+    env: { ...process.env, GRAFT_ROOT: '', CODEX_GRAFT_CACHE_ROOT: mkdtempSync(join(tmpdir(), 'graft-mcp-cache-')) },
   });
   const messages: any[] = [];
   let buffer = '';
@@ -146,7 +150,10 @@ test('unknown method returns -32601', async () => {
 });
 
 test('roots/list starts only after initialized and each list_changed gets a newer request id', async () => {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, CODEX_GRAFT_CACHE_ROOT: mkdtempSync(join(tmpdir(), 'graft-mcp-cache-')) },
+  });
   const messages: any[] = []; let buffer = '';
   child.stdout.on('data', (chunk) => {
     buffer += String(chunk);
@@ -168,30 +175,104 @@ test('roots/list starts only after initialized and each list_changed gets a newe
 test('roots responses adopt only the newest valid root, preserve it on malformed replies, and explicit roots ignore env', async () => {
   const bare = mkdtempSync(join(tmpdir(), 'graft-mcp-bare-'));
   const built = mkdtempSync(join(tmpdir(), 'graft-mcp-built-'));
+  const cacheRoot = mkdtempSync(join(tmpdir(), 'graft-mcp-cache-'));
   mkdirSync(join(built, 'src')); writeFileSync(join(built, 'src', 'math.ts'), 'export function add() { return 1; }\n');
-  execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'build', built], { stdio: 'pipe' });
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GRAFT_ROOT: bare } });
+  execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', '--dir', externalContextDirFor(built, { cacheRoot }), 'build', built], { stdio: 'pipe' });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GRAFT_ROOT: bare, CODEX_GRAFT_CACHE_ROOT: cacheRoot } });
   const messages: any[] = []; let buffer = '';
   child.stdout.on('data', (chunk) => { buffer += String(chunk); for (let end; (end = buffer.indexOf('\n')) >= 0;) { const line = buffer.slice(0, end).trim(); buffer = buffer.slice(end + 1); if (line) messages.push(JSON.parse(line)); } });
   const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
   const waitFor = async (predicate: () => boolean) => { const deadline = Date.now() + 4000; while (!predicate() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20)); assert.ok(predicate(), 'timed out waiting for MCP message'); };
-  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: { roots: {} }, clientInfo: { name: 't', version: '0' } } });
-  send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-  await waitFor(() => messages.some((m) => m.method === 'roots/list'));
-  const first = messages.find((m) => m.method === 'roots/list').id;
-  send({ jsonrpc: '2.0', id: first, result: { roots: [{ uri: 'https://invalid.example/' }, { uri: pathToFileURL(built).href }] } });
-  send({ jsonrpc: '2.0', method: 'roots/list_changed' }); send({ jsonrpc: '2.0', method: 'roots/list_changed' });
-  await waitFor(() => messages.filter((m) => m.method === 'roots/list').length === 3);
-  const ids = messages.filter((m) => m.method === 'roots/list').map((m) => m.id);
-  send({ jsonrpc: '2.0', id: ids[2], result: { roots: [{ uri: pathToFileURL(built).href }] } });
-  send({ jsonrpc: '2.0', id: ids[1], result: { roots: [{ uri: pathToFileURL(bare).href }] } });
-  send({ jsonrpc: '2.0', method: 'roots/list_changed' }); await waitFor(() => messages.filter((m) => m.method === 'roots/list').length === 4);
-  send({ jsonrpc: '2.0', id: messages.filter((m) => m.method === 'roots/list')[3].id, result: { roots: [{ uri: 'file:///tmp/%2fescape' }] } });
-  send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'graft_trace_calls', arguments: { symbol: 'add' } } });
-  await waitFor(() => messages.some((m) => m.id === 2));
-  assert.equal(messages.find((m) => m.id === 2).result.isError, false, 'valid newest root survives stale and malformed replies');
-  child.kill(); await once(child, 'exit').catch(() => {});
+  try {
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: { roots: {} }, clientInfo: { name: 't', version: '0' } } });
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    await waitFor(() => messages.some((m) => m.method === 'roots/list'));
+    const first = messages.find((m) => m.method === 'roots/list').id;
+    send({ jsonrpc: '2.0', id: first, result: { roots: [{ uri: 'https://invalid.example/' }, { uri: pathToFileURL(built).href }] } });
+    send({ jsonrpc: '2.0', method: 'roots/list_changed' }); send({ jsonrpc: '2.0', method: 'roots/list_changed' });
+    await waitFor(() => messages.filter((m) => m.method === 'roots/list').length === 3);
+    const ids = messages.filter((m) => m.method === 'roots/list').map((m) => m.id);
+    send({ jsonrpc: '2.0', id: ids[2], result: { roots: [{ uri: pathToFileURL(built).href }] } });
+    send({ jsonrpc: '2.0', id: ids[1], result: { roots: [{ uri: pathToFileURL(bare).href }] } });
+    send({ jsonrpc: '2.0', method: 'roots/list_changed' }); await waitFor(() => messages.filter((m) => m.method === 'roots/list').length === 4);
+    send({ jsonrpc: '2.0', id: messages.filter((m) => m.method === 'roots/list')[3].id, result: { roots: [{ uri: 'file:///tmp/%2fescape' }] } });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'graft_trace_calls', arguments: { symbol: 'add' } } });
+    await waitFor(() => messages.some((m) => m.id === 2));
+    assert.equal(messages.find((m) => m.id === 2).result.isError, false, 'valid newest root survives stale and malformed replies');
+  } finally {
+    child.kill(); await once(child, 'exit').catch(() => {});
+  }
 
   const explicit = await rpc([{ jsonrpc: '2.0', id: 9, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: { roots: {} }, clientInfo: { name: 't', version: '0' } } }, { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'graft_trace_calls', arguments: { symbol: 'add' } } }], built, 2);
   assert.equal(explicit.find((m) => m.id === 10).result.isError, false, 'explicit CLI root remains authoritative');
+});
+
+test('MCP builds into one opaque external namespace and leaves the repository clean', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'graft-mcp-external-repo-'));
+  const cacheRoot = mkdtempSync(join(tmpdir(), 'graft-mcp-external-cache-'));
+  mkdirSync(join(repo, 'src'));
+  writeFileSync(join(repo, 'src', 'auth.ts'), 'export function authenticate(token: string) { return token.length > 0; }\n');
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp', repo], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, CODEX_GRAFT_CACHE_ROOT: cacheRoot },
+  });
+  const messages: any[] = [];
+  let buffer = '';
+  child.stdout.on('data', (chunk) => {
+    buffer += String(chunk);
+    for (let end; (end = buffer.indexOf('\n')) >= 0;) {
+      const line = buffer.slice(0, end).trim();
+      buffer = buffer.slice(end + 1);
+      if (line) messages.push(JSON.parse(line));
+    }
+  });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } })}\n`);
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'graft_codex_context', arguments: { query: 'authentication' } } })}\n`);
+  const deadline = Date.now() + 15000;
+  while (!messages.some((message) => message.id === 2) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    assert.equal(messages.find((message) => message.id === 2)?.result?.isError, false);
+    const entries = readdirSync(cacheRoot);
+    assert.equal(entries.length, 1);
+    assert.match(entries[0], /^[a-f0-9]{64}$/);
+    assert.equal(existsSync(join(cacheRoot, entries[0], '.graph', 'wiring.json')), true);
+    assert.equal(existsSync(join(repo, 'graft')), false);
+  } finally {
+    child.kill();
+    await once(child, 'exit').catch(() => {});
+  }
+});
+
+test('MCP initializes an external multi-repository workspace without a parent mega-graph', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'graft-mcp-external-workspace-'));
+  const cacheRoot = mkdtempSync(join(tmpdir(), 'graft-mcp-external-workspace-cache-'));
+  for (const [child, source] of [['api', 'export function authenticate() { return true; }\n'], ['web', 'export function renderLogin() { return "login"; }\n']] as const) {
+    mkdirSync(join(workspace, child, '.git'), { recursive: true });
+    mkdirSync(join(workspace, child, 'src'));
+    writeFileSync(join(workspace, child, 'src', `${child}.ts`), source);
+  }
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp', workspace], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, CODEX_GRAFT_CACHE_ROOT: cacheRoot },
+  });
+  const messages: any[] = [];
+  let buffer = '';
+  child.stdout.on('data', (chunk) => { buffer += String(chunk); for (let end; (end = buffer.indexOf('\n')) >= 0;) { const line = buffer.slice(0, end).trim(); buffer = buffer.slice(end + 1); if (line) messages.push(JSON.parse(line)); } });
+  try {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } })}\n`);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'graft_find_code', arguments: { query: 'authentication' } } })}\n`);
+    const deadline = Date.now() + 15000;
+    while (!messages.some((message) => message.id === 2) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(messages.find((message) => message.id === 2)?.result?.isError, false);
+    const entries = readdirSync(cacheRoot);
+    assert.equal(entries.length, 3, 'parent workspace index plus two isolated child graphs');
+    const parentDir = externalContextDirFor(workspace, { cacheRoot });
+    assert.equal(existsSync(join(parentDir, 'workspace.json')), true);
+    assert.equal(existsSync(join(parentDir, '.graph', 'wiring.json')), false);
+    for (const childName of ['api', 'web']) assert.equal(existsSync(join(externalContextDirFor(join(workspace, childName), { cacheRoot }), '.graph', 'wiring.json')), true);
+    assert.equal(existsSync(join(workspace, 'graft')), false);
+  } finally {
+    child.kill();
+    await once(child, 'exit').catch(() => {});
+  }
 });

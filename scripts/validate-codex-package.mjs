@@ -101,7 +101,7 @@ export async function validateCodexPackage(rootPath = process.cwd()) {
     if (closedKeys(server, ['command', 'args', 'cwd', 'env_vars', 'tool_timeout_sec'], '.mcp.json mcpServers.codex-graft', errors)) {
       if (server.command !== 'node') errors.push('.mcp.json command must be node');
       if (JSON.stringify(server.args) !== JSON.stringify(['./dist/cli.js', 'mcp'])) errors.push('.mcp.json args must launch the bundled CLI');
-      if (server.cwd !== '.' || JSON.stringify(server.env_vars) !== JSON.stringify(['GRAFT_ROOT']) || server.tool_timeout_sec !== 30) errors.push('.mcp.json server contract is invalid');
+      if (server.cwd !== '.' || JSON.stringify(server.env_vars) !== JSON.stringify(['GRAFT_ROOT', 'CODEX_GRAFT_CACHE_ROOT']) || server.tool_timeout_sec !== 30) errors.push('.mcp.json server contract is invalid');
     }
   }
 

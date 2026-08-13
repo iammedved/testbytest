@@ -22,7 +22,11 @@ import {
   federateGrep,
   federateMap,
   readWorkspace,
+  isWorkspaceBuildRoot,
+  writeWorkspace,
 } from '../graph/workspace.js';
+import { discoverWorkspaceChildren } from '../graph/scopes.js';
+import { isExternalCacheConfigured } from '../context/external-cache.js';
 import type { NodeV1 } from '../graph/types.js';
 import { codexContext, validateContextArgs } from '../codex/context.js';
 import { codexImpact, validateImpactArgs } from '../codex/impact.js';
@@ -240,7 +244,14 @@ export async function callTool(
   const canonicalName = canonicalToolName(requestedName);
   try {
     const name = canonicalName;
-    const ws = readWorkspace(root, dirOverride);
+    let ws = readWorkspace(root, dirOverride);
+    if (!ws && dirOverride === undefined && isExternalCacheConfigured() && isWorkspaceBuildRoot(root)) {
+      const children = discoverWorkspaceChildren(root);
+      if (children.length >= 2) {
+        writeWorkspace(root, { version: 1, children });
+        ws = { version: 1, children };
+      }
+    }
     // Freshness first: an answer that cites file:line has to be about the code as
     // it is right now, including edits nobody has committed (or even saved through
     // this agent). ~3ms when nothing moved; a structural, $0 rebuild when it did.

@@ -11,11 +11,12 @@ git clone https://github.com/iammedved/testbytest.git codex-graft-community
 Set-Location .\codex-graft-community
 npm.cmd ci --ignore-scripts
 npm.cmd run build
+.\scripts\windows\Configure-CodexGraftCache.ps1 -Apply
 codex plugin marketplace add (Get-Location).Path
 codex plugin add codex-graft@codex-graft-community
 ```
 
-Start a new Codex task/thread after adding or updating the plugin. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `codex plugin add codex-graft@codex-graft-community`. Do not edit Codex configuration or plugin-cache files directly.
+Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `codex plugin add codex-graft@codex-graft-community`. Do not edit Codex configuration or plugin-cache files directly.
 
 In a target repository, build only the local structural graph:
 
@@ -27,7 +28,7 @@ graft check
 
 Structural mode is local and offline by default. `graft build --deep` is an explicit provider/network/cost choice and requires provider configuration; it is never enabled by the plugin. The plugin installs no hooks and does not change repository rule files. See [Codex App use](docs/CODEX_APP.md), [Windows lifecycle](docs/WINDOWS_UPDATES.md), [architecture](docs/ARCHITECTURE.md), and [threat model](docs/THREAT_MODEL.md).
 
-> Current limitation: both the plugin and standalone CLI write the compatible ignored `graft/` cache in the target repository by default. `.graft/config.json` is ignored local configuration. `--dir` is an explicit standalone-CLI override; the plugin does not expose it. An external LocalAppData/XDG cache is planned but not enabled.
+The approved Windows setup stores source-derived graph artifacts below `D:\CodexGraft\graphs`. `CODEX_GRAFT_CACHE_ROOT` selects that absolute local root for both the plugin and standalone CLI; an explicit CLI `--dir` takes precedence. Each repository gets an opaque, deterministic SHA-256 directory, so raw repository names are not directory names. Without the variable, MCP uses `%LOCALAPPDATA%\CodexGraft\graphs`; standalone CLI retains its compatible `<repo>\graft` default. `.graft/config.json` remains ignored repository-local policy. The product does not automatically migrate or delete an existing `<repo>\graft`; verify the external graph before removing old cache data yourself.
 
 ## Upstream historical material (non-operational)
 

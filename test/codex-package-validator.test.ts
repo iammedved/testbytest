@@ -14,7 +14,7 @@ async function makePackage(): Promise<string> {
   await mkdir(join(root, 'skills', 'codex-graft', 'agents'), { recursive: true });
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version: '1.2.3', files: ['.codex-plugin', '.mcp.json', '.agents/plugins/marketplace.json', 'skills'] }));
   await writeFile(join(root, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'codex-graft', version: '1.2.3', author: { name: 'iammedved' }, skills: './skills/', mcpServers: './.mcp.json', interface: { displayName: 'Graft Bridge for Codex — Community', developerName: 'iammedved', defaultPrompt: 'Use $codex-graft' } }));
-  await writeFile(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { 'codex-graft': { command: 'node', args: ['./dist/cli.js', 'mcp'], cwd: '.', env_vars: ['GRAFT_ROOT'], tool_timeout_sec: 30 } } }));
+  await writeFile(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { 'codex-graft': { command: 'node', args: ['./dist/cli.js', 'mcp'], cwd: '.', env_vars: ['GRAFT_ROOT', 'CODEX_GRAFT_CACHE_ROOT'], tool_timeout_sec: 30 } } }));
   await writeFile(join(root, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'codex-graft', source: { source: 'local', path: './' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' } }] }));
   await writeFile(join(root, 'skills', 'codex-graft', 'SKILL.md'), '---\nname: codex-graft\ndescription: Cross-file navigation\n---\n');
   await writeFile(join(root, 'skills', 'codex-graft', 'agents', 'openai.yaml'), 'interface:\n  display_name: "Graft Bridge for Codex - Community"\n  short_description: "Local graph"\n  default_prompt: "Use $codex-graft"\n');

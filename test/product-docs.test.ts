@@ -36,8 +36,12 @@ test("product documentation states the supported Codex installation and operatin
   assert.match(all, /never.*auto-merge|no auto-merge/i);
   assert.match(all, /GitHub private security advisory/i);
   assert.match(all, /current\s+`?0\.1\.x`?/i);
-  assert.match(all, /external LocalAppData.*not enabled/i);
-  assert.match(all, /target repository.*graft|graft.*target repository/i);
+  assert.match(all, /CODEX_GRAFT_CACHE_ROOT/);
+  assert.match(all, /D:\\CodexGraft\\graphs/);
+  assert.match(all, /SHA-256/i);
+  assert.match(all, /does not automatically (?:migrate|delete)|no automatic (?:migration|deletion)/i);
+  assert.match(all, /restart Codex App/i);
+  assert.doesNotMatch(all, /external LocalAppData.*not enabled/i);
   assert.doesNotMatch(all, /CODEX_GRAFT_EXTERNAL_CACHE=1/);
 });
 

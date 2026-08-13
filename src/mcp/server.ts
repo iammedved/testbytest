@@ -7,6 +7,7 @@ import { TOOLS, callTool, type ToolResult } from './tools.js';
 import { mcpInstructions } from './instructions.js';
 import { resolveMcpRoot } from './root.js';
 import { buildUnconfiguredReceipt, type ReceiptTool } from '../codex/receipt.js';
+import { configureExternalCacheRoot, resolveExternalCacheRoot } from '../context/external-cache.js';
 
 const CODEX_RECEIPT_TOOLS = new Set<ReceiptTool>(['graft_codex_context', 'graft_codex_impact']);
 
@@ -37,6 +38,9 @@ export function toolCallResponse(r: ToolResult): object {
  * lookup misses. The caller already knows it.
  */
 export function startMcpServer(explicitRoot?: string, dirOverride?: string, version = '0'): void {
+  // MCP is a single-purpose process. Without an explicit graph --dir, activate
+  // the external per-repository cache for every nested workspace operation.
+  configureExternalCacheRoot(dirOverride === undefined ? resolveExternalCacheRoot() : undefined);
   // Explicit CLI input is authoritative.  An invalid explicit path is a soft
   // no-root state; it must never fall through to env or process.cwd().
   const fixedRoot = explicitRoot !== undefined;

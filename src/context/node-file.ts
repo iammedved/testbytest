@@ -28,6 +28,7 @@ import { contentHash, normalizeName } from "../util/id.js";
 import { relPosix, stripTrailingSlashes } from "../util/paths.js";
 // Value-only import of a constant; `write.ts` pulls in nothing from here, so no cycle.
 import { GRAPH_DIR } from "../graph/write.js";
+import { configuredExternalContextDirFor } from "./external-cache.js";
 
 /** A source file a node was derived from, with its content hash at generation time. */
 export interface SourceRef {
@@ -102,6 +103,8 @@ export function digestSources(sources: SourceRef[]): string {
  * grep/ls/find reflex must be able to land on the graph. */
 export function contextDirFor(root: string, override?: string): string {
   if (override) return override;
+  const external = configuredExternalContextDirFor(root);
+  if (external) return external;
   return join(root, "graft");
 }
 

@@ -34,6 +34,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { contextDirFor } from "../context/node-file.js";
+import { isExternalCacheConfigured, prepareConfiguredExternalContextDir } from "../context/external-cache.js";
 import { acquireLockIn, releaseLockIn } from "../util/state.js";
 import { CACHE_DIR } from "../context/node-file.js";
 import { buildGraph } from "./build.js";
@@ -156,6 +157,7 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
   try {
     const dir = resolve(root);
     const outDir = contextDirFor(dir, opts.contextDir);
+    if (opts.contextDir === undefined && isExternalCacheConfigured() && !existsSync(wiringPath(outDir))) prepareConfiguredExternalContextDir(dir);
     let seededFrom: string | undefined;
     if (!existsSync(wiringPath(outDir))) {
       // One case has a graph to work with even though this checkout has none: a git
@@ -169,7 +171,7 @@ export async function ensureFreshGraph(root: string, opts: RefreshOptions = {}):
       // — run graft build" message is the right answer. Auto-building a whole repo
       // under a query is a surprise, and it's the one case where the user hasn't
       // opted into graft at all yet.
-      if (!existsSync(wiringPath(outDir))) {
+      if (!existsSync(wiringPath(outDir)) && !isExternalCacheConfigured()) {
         return seed.busy
           ? { refreshed: false, status: "stale_fallback", note: "another process is still copying the graph into this worktree — retry the query in a moment" }
           : MISSING;

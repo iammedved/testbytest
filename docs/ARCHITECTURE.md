@@ -11,7 +11,8 @@ Codex App ──MCP roots / GRAFT_ROOT / explicit CLI──> Codex adapter
                                            compatible Graft engine
                                       graph, search, traversal, freshness
                                                          │
-                            plugin and standalone CLI: target repository/graft/ (ignored)
+                 external cache root / SHA-256(normalized repository path)
+                 D:\CodexGraft\graphs for the approved Windows installation
 ```
 
 The graph is structural/local by default. Deep enrichment is a separate explicit provider path. A receipt hashes a normalized repository identity rather than emitting an absolute path; it reports measured output characters and estimated token counts, not provider metering.
@@ -22,4 +23,4 @@ Upstream synchronization is daily at 17:03 UTC, deliberately separate from the c
 
 Release is manual: create the exact protected `vMAJOR.MINOR.PATCH` tag, then start the release workflow. Its protected `npm-release` environment and npm trusted publisher/OIDC provenance must be configured externally; no `NPM_TOKEN` is used. After publish, the release attaches the verified `.tgz` and `.sha256`.
 
-Current cache limitation: plugin and CLI graph artifacts are `graft/` in the target repository and ignored. `.graft/config.json` holds ignored local settings. An external LocalAppData/XDG cache is planned but not enabled; `--dir` remains an explicit standalone CLI option only.
+`CODEX_GRAFT_CACHE_ROOT` selects an absolute local external root for the plugin and standalone CLI; explicit `--dir` remains authoritative. Each normalized repository path is domain-separated and SHA-256 hashed into its own namespace. MCP falls back to LocalAppData/XDG when the variable is absent, while standalone CLI keeps the compatible `<repo>/graft` default. Resolver validation rejects relative paths, URI/UNC/device forms, controls, cache roots inside the repository, non-directory destinations, and existing namespace symlinks/reparse points. Namespace creation is private on POSIX; the Windows installation applies a current-user ACL to `D:\CodexGraft\graphs`. No automatic migration or deletion is performed.
