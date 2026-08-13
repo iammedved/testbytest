@@ -1,6 +1,6 @@
 # Codex App Stable Bridge and Benchmark Foundation Design
 
-**Status:** approved direction from the user; written specification pending user review before implementation
+**Status:** approved by the user; Gate 0.5 implementation in progress
 
 **Scope:** Gate 0.5 and the benchmark foundation only. P0 through P3 remain blocked until every acceptance gate in this document passes.
 
@@ -78,6 +78,12 @@ It never falls back to the current working directory, a global `GRAFT_ROOT`, an 
 `-Check` performs resolution and prints bounded JSON without starting MCP. Test-only path overrides are accepted only when both the override and all fixtures are contained by the operating-system temporary directory.
 
 ### 4.3 Project configuration
+
+The TOML validation and lossless replacement recovery contract is specified in
+[`2026-08-13-codex-app-toml-recovery-design.md`](2026-08-13-codex-app-toml-recovery-design.md).
+It supersedes any Task 2 implementation detail that relies on a hand-written
+TOML grammar. The external parser is validation-only; unrelated TOML is never
+serialized or reformatted.
 
 `Configure-CodexGraftProject.ps1` is check-only unless `-Apply` is present. It accepts explicit absolute local paths for the repository, cache, and bridge and rejects UNC, device, drive-relative, control-character, missing, file, and reparse-point inputs.
 
