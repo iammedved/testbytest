@@ -38,6 +38,15 @@ function run(args: string[], overrides: { repository?: string; cache?: string; p
   return result.stdout;
 }
 
+function runWithDefaultPluginCache(userProfile: string, args: string[]) {
+  const result = spawnSync(powershell, [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+    '-RepositoryRoot', repositoryRoot, '-CacheRoot', cacheRoot, ...args,
+  ], { encoding: 'utf8', env: { ...process.env, USERPROFILE: userProfile, GRAFT_TEST_EVIDENCE: evidence } });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return result.stdout;
+}
+
 test('check selects the highest exact plugin and does not mutate the parent environment', () => {
   const before = process.env.CODEX_GRAFT_CACHE_ROOT;
   const check = JSON.parse(run(['-Check']));
@@ -46,6 +55,20 @@ test('check selects the highest exact plugin and does not mutate the parent envi
     cliPath: join(pluginCacheRoot, '0.2.0', 'dist', 'cli.js'), ready: true,
   });
   assert.equal(process.env.CODEX_GRAFT_CACHE_ROOT, before);
+});
+
+test('default resolver follows the Codex App marketplace and plugin cache layout', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'codex-graft-default-profile-'));
+  const installedPluginRoot = join(
+    profile, '.codex', 'plugins', 'cache', 'codex-graft-community', 'codex-graft',
+  );
+  fixtureIn(installedPluginRoot, '0.1.0');
+  fixtureIn(installedPluginRoot, '0.2.0');
+
+  const check = JSON.parse(runWithDefaultPluginCache(profile, ['-Check']));
+  assert.equal(check.pluginVersion, '0.2.0');
+  assert.equal(check.cliPath, join(installedPluginRoot, '0.2.0', 'dist', 'cli.js'));
+  assert.equal(check.ready, true);
 });
 
 test('launch passes exactly mcp and the repository root to the validated CLI', () => {

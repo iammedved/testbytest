@@ -101,7 +101,7 @@ function Get-PluginCandidate {
 
 $repository = Resolve-ClosedPath -Path $RepositoryRoot -Label 'Repository root' -MustBeDirectory
 $cache = Resolve-ClosedPath -Path $CacheRoot -Label 'Cache root' -MustBeDirectory
-$defaultPluginRoot = Join-Path $env:USERPROFILE '.codex\plugins\cache\codex-graft-community'
+$defaultPluginRoot = Join-Path $env:USERPROFILE '.codex\plugins\cache\codex-graft-community\codex-graft'
 $pluginRootInput = if ($PSBoundParameters.ContainsKey('TestPluginCacheRoot')) { $TestPluginCacheRoot } else { $defaultPluginRoot }
 if ($PSBoundParameters.ContainsKey('TestPluginCacheRoot') -and -not $AllowTestPaths) { throw 'Test plugin cache requires -AllowTestPaths' }
 $pluginRoot = Resolve-ClosedPath -Path $pluginRootInput -Label 'Plugin cache root' -MustBeDirectory
