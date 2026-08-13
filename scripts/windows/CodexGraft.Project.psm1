@@ -47,20 +47,24 @@ function Get-CodexGraftLegacyString {
 
 function Invoke-CodexGraftTomlValidation {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [string]$ValidatorPath, [int]$TimeoutMilliseconds = 5000)
+    $process = $null
     try {
         if ($TimeoutMilliseconds -lt 50 -or $TimeoutMilliseconds -gt 5000) { throw 'invalid timeout' }
         $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
-        if (-not $ValidatorPath) { $ValidatorPath = Join-Path $PSScriptRoot 'validate-codex-toml.mjs' }
+        $explicitValidator = $PSBoundParameters.ContainsKey('ValidatorPath')
+        if (-not $explicitValidator) { $ValidatorPath = Join-Path $PSScriptRoot 'validate-codex-toml.mjs' }
         $validator = [IO.Path]::GetFullPath($ValidatorPath)
         if ($validator -match '["\x00-\x1f]' -or $validator.EndsWith('\') -or -not (Test-Path -LiteralPath $validator -PathType Leaf) -or (([IO.File]::GetAttributes($validator) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'invalid helper' }
         $allowed = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'; $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
-        if (-not $validator.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase) -and -not $validator.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) { throw 'helper escapes allowed roots' }
+        if (($explicitValidator -and -not $validator.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) -or (-not $explicitValidator -and -not $validator.Equals((Join-Path $PSScriptRoot 'validate-codex-toml.mjs'), [StringComparison]::OrdinalIgnoreCase))) { throw 'helper escapes allowed roots' }
         $info = [Diagnostics.ProcessStartInfo]::new($node); $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
         $info.Arguments = '"' + $validator + '"'; $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
-        if (-not $process.Start()) { throw 'helper failed to start' }; $out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); $process.StandardInput.Write($Text); $process.StandardInput.Close()
-        if (-not $process.WaitForExit($TimeoutMilliseconds)) { $process.Kill($true); throw 'helper timed out' }; $stdout = $out.GetAwaiter().GetResult(); $stderr = $err.GetAwaiter().GetResult()
+        if (-not $process.Start()) { throw 'helper failed to start' }; $deadline = [Diagnostics.Stopwatch]::StartNew(); $out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); $write = $process.StandardInput.WriteAsync($Text); [void]$write.GetAwaiter().GetResult(); $process.StandardInput.Close()
+        while (-not $process.HasExited -and $deadline.ElapsedMilliseconds -lt $TimeoutMilliseconds) { Start-Sleep -Milliseconds 10 }
+        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit(); throw 'helper timed out' }; $stdout = $out.GetAwaiter().GetResult(); $stderr = $err.GetAwaiter().GetResult()
+        if ($stdout.Length -gt 64 -or $stderr.Length -gt 4096) { throw 'helper output exceeded bounds' }
         if ($process.ExitCode -ne 0 -or $stdout -ne "OK`n" -or $stderr -ne '') { throw 'helper rejected input' }
-    } catch { throw 'Invalid TOML configuration' }
+    } catch { throw 'Invalid TOML configuration' } finally { if ($null -ne $process) { $process.Dispose() } }
 }
 
 function Get-CodexGraftConfigState {
@@ -82,6 +86,9 @@ function Get-CodexGraftConfigState {
     $end -= ($rawSpan.Length - $span.Length)
     if ($markers) {
         $expected = (New-CodexGraftBlock -LauncherPath $LauncherPath -RepositoryRoot $RepositoryRoot -CacheRoot $CacheRoot -BridgeRoot $BridgeRoot).TrimEnd("`r", "`n")
+        $end = $start + $expected.Length
+        if ($end -gt $Text.Length) { throw 'Unknown keys or malformed managed codex-graft block' }
+        $span = $expected
         $normalized = [regex]::Replace($span, "`r`n|`n", "`n")
         $normalizedExpected = [regex]::Replace($expected, "`r`n|`n", "`n")
         if ($headers.Count -ne 1 -or $normalized -cne $normalizedExpected) { throw 'Unknown keys or malformed managed codex-graft block' }
@@ -103,11 +110,11 @@ function Get-CodexGraftConfigState {
 }
 
 function Set-CodexGraftAtomicText {
-    param([string]$Path, [string]$Text, [switch]$FailBeforeMove)
+    param([string]$Path, [string]$Text, [switch]$Bom, [switch]$FailBeforeMove)
     $directory = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $directory)) { [IO.Directory]::CreateDirectory($directory) | Out-Null }
     $temporary = Join-Path $directory ('.codex-graft-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-    try { [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new($false)); if ($FailBeforeMove) { throw 'Atomic test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Path -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+    try { [IO.File]::WriteAllText($temporary, $Text, [Text.UTF8Encoding]::new([bool]$Bom)); if ($FailBeforeMove) { throw 'Atomic test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Path -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
 function Install-CodexGraftAtomicFile {

@@ -27,6 +27,8 @@ $codexDirectory = Join-Path $repository '.codex'
 if (Test-Path -LiteralPath $codexDirectory) { [void](Resolve-CodexGraftLocalPath -Path $codexDirectory -Label 'Repository .codex directory' -MustExist -Directory) }
 if (Test-Path -LiteralPath $config) { [void](Resolve-CodexGraftLocalPath -Path $config -Label 'Project config' -MustExist) }
 if (Test-Path -LiteralPath $backup) { [void](Resolve-CodexGraftLocalPath -Path $backup -Label 'Project config backup' -MustExist) }
+$oldBytes = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllBytes($config) } else { @() }
+$hasBom = $oldBytes.Length -ge 3 -and $oldBytes[0] -eq 0xef -and $oldBytes[1] -eq 0xbb -and $oldBytes[2] -eq 0xbf
 $old = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllText($config) } else { '' }
 $state = if ($Rollback) { $null } else { Get-CodexGraftConfigState -Text $old -RepositoryRoot $repository -CacheRoot $cache -LauncherPath $launcher -BridgeRoot $bridge -UserProfile $testProfile }
 $block = New-CodexGraftBlock -LauncherPath $launcher -RepositoryRoot $repository -CacheRoot $cache -BridgeRoot $bridge
@@ -42,7 +44,7 @@ if ($shouldApply) {
     if ($Rollback) {
         $codexDirectory = [IO.Path]::GetFullPath((Join-Path $repository '.codex')).TrimEnd('\') + '\'
         if (-not ([IO.Path]::GetFullPath($backup).StartsWith($codexDirectory, [StringComparison]::OrdinalIgnoreCase))) { throw 'Rollback backup escapes repository .codex directory' }
-        Set-CodexGraftAtomicText -Path $config -Text $new
+        Set-CodexGraftAtomicText -Path $config -Text $new -Bom:$hasBom
         if ([IO.File]::ReadAllText($config) -ne $new) { throw 'Rollback re-read verification failed' }
     } else {
     if (Test-Path -LiteralPath $bridge) { [void](Resolve-CodexGraftLocalPath -Path $bridge -Label 'Bridge root' -MustExist -Directory) }
@@ -56,7 +58,7 @@ if ($shouldApply) {
     Protect-CodexGraftBridge -BridgeRoot $bridge
     if (-not (Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher)) { throw 'Bridge ownership or ACL verification failed' }
     if ($state.Legacy) { if ((Test-Path -LiteralPath $backup) -and ([IO.File]::ReadAllText($backup) -ne $old)) { throw 'Existing backup differs from legacy config' }; if (-not (Test-Path -LiteralPath $backup)) { Set-CodexGraftAtomicText -Path $backup -Text $old } }
-    Set-CodexGraftAtomicText -Path $config -Text $new -FailBeforeMove:$AtomicFailureForTest
+    Set-CodexGraftAtomicText -Path $config -Text $new -Bom:$hasBom -FailBeforeMove:$AtomicFailureForTest
     $bridgeInstalled = Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher; $matches = ([IO.File]::ReadAllText($config) -eq $new)
     if (-not $bridgeInstalled -or -not $matches) { throw 'Post-write re-read verification failed' }
     }

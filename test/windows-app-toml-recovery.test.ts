@@ -34,3 +34,9 @@ test('Windows PowerShell 5.1 invokes the TOML child wrapper without ArgumentList
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { cwd: resolve('.'), encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('state span excludes following comments and explicit packaged helper seams fail closed', () => {
+  const command = "Import-Module ./scripts/windows/CodexGraft.Project.psm1; $b=New-CodexGraftBlock -LauncherPath 'C:\\x\\l.ps1' -RepositoryRoot 'C:\\x\\r' -CacheRoot 'C:\\x\\c' -BridgeRoot 'C:\\x\\b'; $s=Get-CodexGraftConfigState -Text ($b + '# keep`n') -RepositoryRoot 'C:\\x\\r' -CacheRoot 'C:\\x\\c' -LauncherPath 'C:\\x\\l.ps1' -BridgeRoot 'C:\\x\\b' -UserProfile 'C:\\x'; if($s.End -ne $b.TrimEnd(\"`r\",\"`n\").Length){exit 2}";
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { cwd: resolve('.'), encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
