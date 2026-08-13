@@ -45,8 +45,30 @@ function Get-CodexGraftLegacyString {
     return $Matches.value.Replace('\\', '\')
 }
 
+function Test-CodexGraftTomlStructure {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $headers = @{}; $arrayDepth = 0
+    foreach ($line in ($Text -split "`r?`n")) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
+        if ($trimmed -match '^\[(?<header>[A-Za-z0-9_.-]+)\]$') {
+            if ($arrayDepth -gt 0 -or $headers.ContainsKey($Matches.header)) { throw 'Malformed or duplicate TOML table header' }
+            if ($Matches.header -like 'mcp_servers.codex-graft.*' -and $Matches.header -ne 'mcp_servers.codex-graft.env') { throw 'Foreign codex-graft TOML subsection' }
+            $headers[$Matches.header] = $true; continue
+        }
+        if ($arrayDepth -gt 0) { $value = $trimmed } else { if ($trimmed -notmatch '^[A-Za-z0-9_-]+\s*=\s*(?<value>.+)$') { throw 'Malformed TOML assignment' }; $value = $Matches.value }
+        $quotes = 0; for ($i = 0; $i -lt $value.Length; $i++) { if ($value[$i] -eq '"' -and ($i -eq 0 -or $value[$i - 1] -ne '\')) { $quotes++ } }
+        if (($quotes % 2) -ne 0) { throw 'Malformed TOML quoted value' }
+        $opens = ([regex]::Matches($value, '\[')).Count; $closes = ([regex]::Matches($value, '\]')).Count
+        $arrayDepth += ($opens - $closes)
+        if ($arrayDepth -lt 0) { throw 'Malformed TOML array' }
+    }
+    if ($arrayDepth -ne 0) { throw 'Malformed TOML array' }
+}
+
 function Get-CodexGraftConfigState {
-    param([string]$Text, [string]$RepositoryRoot, [string]$CacheRoot, [string]$LauncherPath, [string]$BridgeRoot)
+    param([string]$Text, [string]$RepositoryRoot, [string]$CacheRoot, [string]$LauncherPath, [string]$BridgeRoot, [string]$UserProfile)
+    Test-CodexGraftTomlStructure -Text $Text
     $marker = '# codex-graft-project-bridge:v1'
     $markers = ([regex]::Matches($Text, [regex]::Escape($marker))).Count
     $headers = [regex]::Matches($Text, '(?m)^\[mcp_servers\.codex-graft(?:\.env)?\][ \t]*\r?$')
@@ -57,7 +79,10 @@ function Get-CodexGraftConfigState {
     $start = if ($markers) { $Text.IndexOf($marker) } else { $headers[0].Index }
     if ($markers -and $markers -ne 1 -or ($markers -and $Text.IndexOf($marker) -gt $headers[0].Index)) { throw 'Malformed managed marker' }
     if ($headers.Count -eq 2) { $base = $headers[1].Index + $headers[1].Length; $next = [regex]::Match($Text.Substring($base), '(?m)^\['); $end = if ($next.Success) { $base + $next.Index } else { $Text.Length } } else { $base = $headers[0].Index + $headers[0].Length; $next = [regex]::Match($Text.Substring($base), '(?m)^\['); $end = if ($next.Success) { $base + $next.Index } else { $Text.Length } }
-    $span = $Text.Substring($start, $end - $start).TrimEnd("`r", "`n")
+    if (-not $markers -and $headers.Count -eq 2) { $legacyEnd = [regex]::Match($Text.Substring($headers[1].Index), '(?m)^CODEX_GRAFT_CACHE_ROOT = .+$'); if ($legacyEnd.Success) { $end = $headers[1].Index + $legacyEnd.Index + $legacyEnd.Length } }
+    $rawSpan = $Text.Substring($start, $end - $start)
+    $span = $rawSpan.TrimEnd("`r", "`n")
+    if (-not $markers) { $end -= ($rawSpan.Length - $span.Length) }
     if ($markers) {
         $expected = (New-CodexGraftBlock -LauncherPath $LauncherPath -RepositoryRoot $RepositoryRoot -CacheRoot $CacheRoot -BridgeRoot $BridgeRoot).TrimEnd("`r", "`n")
         $normalized = [regex]::Replace($span, "`r`n|`n", "`n")
@@ -74,9 +99,9 @@ function Get-CodexGraftConfigState {
     $cwd = Get-CodexGraftLegacyString -Value $Matches.cwd
     if ($legacyLines[7] -notmatch '^CODEX_GRAFT_CACHE_ROOT = (?<cache>"[^"]*")$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
     $cache = Get-CodexGraftLegacyString -Value $Matches.cache
-    if ($cli -notmatch '^(?<parent>[A-Za-z]:\\.*\\codex-graft-community\\(?<version>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)))\\dist\\cli\.js$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
-    $legacyParent = $Matches.parent
-    if ($repository -ne $RepositoryRoot -or $cache -ne $CacheRoot -or $cwd -ne $legacyParent) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    if ($cli -notmatch '^(?<parent>.+\\(?<version>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)))\\dist\\cli\.js$') { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
+    $legacyParent = $Matches.parent; $expectedParent = (Join-Path $UserProfile '.codex\plugins\cache\codex-graft-community\codex-graft\') + $Matches.version
+    if ($repository -ne $RepositoryRoot -or $cache -ne $CacheRoot -or $cwd -ne $legacyParent -or $legacyParent -cne $expectedParent) { throw 'Unowned codex-graft section is not an exact legacy launcher block' }
     return [pscustomobject]@{ HasOwnedBlock=$false; Legacy=$true; Start=$start; End=$end }
 }
 
@@ -89,9 +114,9 @@ function Set-CodexGraftAtomicText {
 }
 
 function Install-CodexGraftAtomicFile {
-    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination)
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination, [switch]$FailBeforeMove)
     $temporary = Join-Path (Split-Path -Parent $Destination) ('.codex-graft-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-    try { [IO.File]::Copy($Source, $temporary, $true); Move-Item -LiteralPath $temporary -Destination $Destination -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+    try { [IO.File]::Copy($Source, $temporary, $true); if ($FailBeforeMove) { throw 'Atomic launcher test failure before replace' }; Move-Item -LiteralPath $temporary -Destination $Destination -Force } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
 function Protect-CodexGraftBridge {

@@ -167,14 +167,17 @@ function fixtureIn(root: string, version: string): void {
 }
 
 function runConfigurator(args: string[], roots: { repository: string; cache: string; bridge: string }) {
+  const testUserProfile = join(parse(roots.repository).dir, 'profile');
   const result = spawnSync(powershell, [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', configurator,
     '-RepositoryRoot', roots.repository, '-CacheRoot', roots.cache, '-BridgeRoot', roots.bridge,
-    '-AllowTestPaths', ...args,
+    '-AllowTestPaths', '-TestUserProfile', testUserProfile, ...args,
   ], { encoding: 'utf8' });
   if (result.status !== 0) throw new Error(result.stderr || result.stdout);
   return JSON.parse(result.stdout);
 }
+
+function tomlPath(path: string): string { return path.replace(/\\/g, '\\\\'); }
 
 test('configurator check and WhatIf leave absent config and bridge absent', () => {
   const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-check-'));
@@ -228,7 +231,7 @@ test('configurator migrates only the exact legacy env block and backs it up for 
   mkdirSync(join(roots.repository, '.codex'), { recursive: true });
   mkdirSync(roots.cache, { recursive: true });
   const config = join(roots.repository, '.codex', 'config.toml');
-  const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${roots.repository}"]\ncwd = "C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${roots.cache}"\n`;
+  const profile = join(root, 'profile'); const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["${tomlPath(profile)}\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${tomlPath(roots.repository)}"]\ncwd = "${tomlPath(profile)}\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${tomlPath(roots.cache)}"\n`;
   writeFileSync(config, legacy);
   runConfigurator(['-Apply'], roots);
   const backup = `${config}.codex-graft.bak`;
@@ -390,7 +393,7 @@ test('configurator rejects a reparse-point migration backup before it can escape
   const config = join(roots.repository, '.codex', 'config.toml');
   const backup = `${config}.codex-graft.bak`;
   const outside = join(root, 'outside');
-  const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${roots.repository}"]\ncwd = "C:\\\\Users\\\\test\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${roots.cache}"\n`;
+  const profile = join(root, 'profile'); const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["${tomlPath(profile)}\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${tomlPath(roots.repository)}"]\ncwd = "${tomlPath(profile)}\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${tomlPath(roots.cache)}"\n`;
   writeFileSync(config, legacy);
   mkdirSync(outside, { recursive: true });
   try {
@@ -415,4 +418,39 @@ test('configurator atomic test failure preserves config bytes and leaves no temp
   assert.throws(() => runConfigurator(['-Apply', '-AtomicFailureForTest'], roots), /atomic test failure/i);
   assert.equal(readFileSync(config, 'utf8'), before);
   assert.equal(readdirSync(join(roots.repository, '.codex')).some(name => name.endsWith('.tmp')), false);
+});
+
+test('configurator accepts only the documented UserProfile legacy plugin parent', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-exact-legacy-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true }); mkdirSync(roots.cache, { recursive: true });
+  const cli = 'C:\\attack\\.codex\\plugins\\cache\\codex-graft-community\\codex-graft\\0.1.0\\dist\\cli.js';
+  writeFileSync(join(roots.repository, '.codex', 'config.toml'), `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["${cli.replace(/\\/g, '\\\\')}", "mcp", "${tomlPath(roots.repository)}"]\ncwd = "C:\\\\attack\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${tomlPath(roots.cache)}"\n`);
+  assert.throws(() => runConfigurator([], roots), /exact legacy|unowned/i);
+});
+
+test('configurator preserves literal unrelated suffix bytes and rejects malformed unrelated TOML', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-toml-integrity-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true }); mkdirSync(roots.cache, { recursive: true });
+  const profile = join(root, 'profile'); const config = join(roots.repository, '.codex', 'config.toml'); const legacy = `[mcp_servers.codex-graft]\ncommand = "node"\nargs = ["${tomlPath(profile)}\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0\\\\dist\\\\cli.js", "mcp", "${tomlPath(roots.repository)}"]\ncwd = "${tomlPath(profile)}\\\\.codex\\\\plugins\\\\cache\\\\codex-graft-community\\\\codex-graft\\\\0.1.0"\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = "${tomlPath(roots.cache)}"`;
+  const suffix = '\r\n\r\n# literal separator\r\n[other]\r\nvalue = "keep"\r\n'; writeFileSync(config, `${legacy}${suffix}`);
+  runConfigurator(['-Apply'], roots); assert.equal(readFileSync(config, 'utf8').endsWith(suffix), true);
+  writeFileSync(config, '[other]\nvalue = "unterminated\n'); assert.throws(() => runConfigurator([], roots), /malformed|TOML/i);
+});
+
+test('configurator rejects a bridge ancestor junction before any bridge or config write', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-bridge-ancestor-')); const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'linked', 'new-bridge') };
+  const outside = join(root, 'outside'); mkdirSync(roots.repository, { recursive: true }); mkdirSync(roots.cache, { recursive: true }); mkdirSync(outside, { recursive: true });
+  try { symlinkSync(outside, join(root, 'linked'), 'junction'); } catch { t.skip('this Windows account cannot create a bridge-ancestor junction'); return; }
+  assert.throws(() => runConfigurator(['-Apply'], roots), /reparse/i); assert.equal(existsSync(join(outside, 'new-bridge')), false); assert.equal(existsSync(join(roots.repository, '.codex', 'config.toml')), false);
+});
+
+test('configurator rejects a weak launcher descendant ACL and atomic launcher failure preserves bytes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-launcher-safety-')); const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(roots.repository, { recursive: true }); mkdirSync(roots.cache, { recursive: true }); runConfigurator(['-Apply'], roots);
+  const launcher = join(roots.bridge, 'Start-CodexGraftMcp.ps1'); const before = readFileSync(launcher, 'utf8');
+  assert.throws(() => runConfigurator(['-Apply', '-AtomicLauncherFailureForTest'], roots), /atomic launcher test failure/i); assert.equal(readFileSync(launcher, 'utf8'), before); assert.equal(readdirSync(roots.bridge).some(name => name.endsWith('.tmp')), false);
+  const tamper = spawnSync(powershell, ['-NoProfile', '-Command', "$i=Get-Item -LiteralPath $env:P;$a=$i.GetAccessControl();$m=[Security.Principal.WindowsIdentity]::GetCurrent().User;foreach($r in @($a.Access|?{$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $m.Value})){[void]$a.RemoveAccessRuleSpecific($r)};$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($m,[Security.AccessControl.FileSystemRights]::ReadAndExecute,[Security.AccessControl.InheritanceFlags]::None,[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow)));$i.SetAccessControl($a)"], { encoding: 'utf8', env: { ...process.env, P: launcher } });
+  assert.equal(tamper.status, 0, tamper.stderr); assert.throws(() => runConfigurator([], roots), /unowned|ownership|ACL/i); assert.throws(() => runConfigurator(['-Apply'], roots), /unowned|ownership|ACL/i);
 });

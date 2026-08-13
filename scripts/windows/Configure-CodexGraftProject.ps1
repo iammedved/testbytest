@@ -6,7 +6,9 @@ param(
     [switch]$Apply,
     [switch]$Rollback,
     [switch]$AllowTestPaths,
-    [switch]$AtomicFailureForTest
+    [switch]$AtomicFailureForTest,
+    [switch]$AtomicLauncherFailureForTest,
+    [string]$TestUserProfile
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CodexGraft.Project.psm1') -Force
@@ -14,7 +16,8 @@ $repository = Resolve-CodexGraftLocalPath -Path $RepositoryRoot -Label 'Reposito
 $cache = Resolve-CodexGraftLocalPath -Path $CacheRoot -Label 'Cache root' -MustExist -Directory
 $bridge = Resolve-CodexGraftLocalPath -Path $BridgeRoot -Label 'Bridge root'
 if ((Test-CodexGraftTestPath $repository) -or (Test-CodexGraftTestPath $cache) -or (Test-CodexGraftTestPath $bridge)) { if (-not $AllowTestPaths) { throw 'OS-temp paths require -AllowTestPaths' } }
-if ($AtomicFailureForTest -and -not $AllowTestPaths) { throw 'Atomic failure test seam requires -AllowTestPaths' }
+if (($AtomicFailureForTest -or $AtomicLauncherFailureForTest -or $TestUserProfile) -and -not $AllowTestPaths) { throw 'Test seams require -AllowTestPaths' }
+if ($TestUserProfile) { $testProfile = Resolve-CodexGraftLocalPath -Path $TestUserProfile -Label 'Test user profile'; if (-not (Test-CodexGraftTestPath $testProfile)) { throw 'Test user profile must stay in OS temp' } } else { $testProfile = [Environment]::GetFolderPath('UserProfile') }
 $config = Join-Path $repository '.codex\config.toml'
 $backup = "$config.codex-graft.bak"
 $launcher = Join-Path $bridge 'Start-CodexGraftMcp.ps1'
@@ -25,11 +28,12 @@ if (Test-Path -LiteralPath $codexDirectory) { [void](Resolve-CodexGraftLocalPath
 if (Test-Path -LiteralPath $config) { [void](Resolve-CodexGraftLocalPath -Path $config -Label 'Project config' -MustExist) }
 if (Test-Path -LiteralPath $backup) { [void](Resolve-CodexGraftLocalPath -Path $backup -Label 'Project config backup' -MustExist) }
 $old = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllText($config) } else { '' }
-$state = if ($Rollback) { $null } else { Get-CodexGraftConfigState -Text $old -RepositoryRoot $repository -CacheRoot $cache -LauncherPath $launcher -BridgeRoot $bridge }
+$state = if ($Rollback) { $null } else { Get-CodexGraftConfigState -Text $old -RepositoryRoot $repository -CacheRoot $cache -LauncherPath $launcher -BridgeRoot $bridge -UserProfile $testProfile }
 $block = New-CodexGraftBlock -LauncherPath $launcher -RepositoryRoot $repository -CacheRoot $cache -BridgeRoot $bridge
-$new = if ($Rollback) { if (-not (Test-Path -LiteralPath $backup)) { throw 'Rollback backup does not exist' }; [IO.File]::ReadAllText($backup) } elseif ($state.HasOwnedBlock -or $state.Legacy) { $old.Substring(0, $state.Start) + $block + $old.Substring($state.End).TrimStart("`r", "`n") } elseif ($old) { $old + $(if ($old.EndsWith("`n")) { "`r`n" } else { "`r`n`r`n" }) + $block } else { $block }
+$new = if ($Rollback) { if (-not (Test-Path -LiteralPath $backup)) { throw 'Rollback backup does not exist' }; [IO.File]::ReadAllText($backup) } elseif ($state.HasOwnedBlock -or $state.Legacy) { $old.Substring(0, $state.Start) + $block + $old.Substring($state.End) } elseif ($old) { $old + $(if ($old.EndsWith("`n")) { "`r`n" } else { "`r`n`r`n" }) + $block } else { $block }
 $matches = (Test-Path -LiteralPath $config) -and ($old -eq $new)
 $bridgeInstalled = (Test-Path -LiteralPath $bridge) -and (Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher)
+if ((Test-Path -LiteralPath $bridge) -and -not $bridgeInstalled) { throw 'Bridge is unowned: ownership or ACL verification failed' }
 $action = if ($Rollback) { 'rollback' } elseif ($Apply) { if ($WhatIfPreference) { 'whatif' } else { 'apply' } } else { 'check' }
 $shouldApply = $false
 if ($Apply -and -not $WhatIfPreference) { $shouldApply = $PSCmdlet.ShouldProcess($config, $(if ($Rollback) { 'Restore codex-graft TOML backup' } else { 'Install codex-graft project bridge' })) }
@@ -46,7 +50,7 @@ if ($shouldApply) {
         if ($children.Count -gt 0) { throw 'Bridge root is non-empty and unowned' }
     }
     if (-not (Test-Path -LiteralPath $bridge)) { [IO.Directory]::CreateDirectory($bridge) | Out-Null }
-    Install-CodexGraftAtomicFile -Source $sourceLauncher -Destination $launcher
+    Install-CodexGraftAtomicFile -Source $sourceLauncher -Destination $launcher -FailBeforeMove:$AtomicLauncherFailureForTest
     Set-CodexGraftAtomicText -Path (Join-Path $bridge '.codex-graft-bridge-v1') -Text "codex-graft-bridge:v1`n"
     Protect-CodexGraftBridge -BridgeRoot $bridge
     if (-not (Test-CodexGraftBridgeOwnership -BridgeRoot $bridge -SourceLauncher $sourceLauncher)) { throw 'Bridge ownership or ACL verification failed' }
