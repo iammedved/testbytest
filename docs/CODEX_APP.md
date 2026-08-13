@@ -10,6 +10,30 @@ Read the target repository's rules before using graph results or changing code. 
 
 If the host does not support MCP roots and `GRAFT_ROOT` is not provided, tools return a root-configuration error. `GRAFT_ROOT` is an environment fallback, not a request to guess from the current directory.
 
+### Codex App fallback when MCP roots are absent
+
+Some Codex App builds load bundled stdio MCP servers without advertising an MCP workspace root. For a trusted repository, bind Graft to that repository in its project configuration at `.codex/config.toml`. Declare the replacement under the same MCP identifier, `codex-graft`; Codex then overrides the bundled rootless server instead of exposing a second set of tools.
+
+```toml
+[mcp_servers.codex-graft]
+command = "node"
+args = [
+  'C:\Users\you\.codex\plugins\cache\codex-graft-community\codex-graft\0.1.0\dist\cli.js',
+  "mcp",
+  'D:\path\to\repository',
+]
+cwd = 'C:\Users\you\.codex\plugins\cache\codex-graft-community\codex-graft\0.1.0'
+required = true
+tool_timeout_sec = 30
+
+[mcp_servers.codex-graft.env]
+CODEX_GRAFT_CACHE_ROOT = 'D:\CodexGraft\graphs'
+```
+
+Use the actual installed plugin version and absolute repository path. The resulting launch is equivalent to `graft mcp <absolute-repository-path>`. Recheck the cached plugin path after a plugin update. Restart Codex App and start a new task after changing project MCP configuration; an already-running task keeps its original MCP process.
+
+Do not set a user-level `GRAFT_ROOT` when you work with multiple repositories: every rootless Graft server would inherit the same repository. Use one same-id project override per trusted repository instead. Verify the effective entry shows exactly one `codex-graft` server and that its final MCP argument is the intended repository before relying on graph output.
+
 For a multi-repository workspace, the six compatible upstream tools can federate their existing workspace behavior. The new `graft_codex_context` and `graft_codex_impact` tools refuse an unscoped request: pass an exact child scope such as `api/src`. This keeps child repositories separate rather than creating a misleading combined graph.
 
 ## Tools and bounds

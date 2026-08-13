@@ -16,7 +16,7 @@ npx.cmd -y @openai/codex@latest plugin marketplace add (Get-Location).Path
 npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community
 ```
 
-Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community`. Do not edit Codex configuration or plugin-cache files directly.
+Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community`. Do not edit plugin-cache files directly. If your Codex App build does not advertise MCP workspace roots, use the documented [same-id project override](docs/CODEX_APP.md#codex-app-fallback-when-mcp-roots-are-absent) in the trusted repository's `.codex/config.toml`; do not set one global `GRAFT_ROOT` for several projects.
 
 In a target repository, build only the local structural graph:
 

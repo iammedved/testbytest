@@ -68,6 +68,19 @@ test("Windows plugin instructions work when Codex App did not add a global CLI t
   assert.doesNotMatch(windows, /^codex plugin /m);
 });
 
+test("Codex App documents a project-scoped explicit-root override without cross-repository leakage", () => {
+  const codex = read("docs/CODEX_APP.md");
+  const readme = read("README.md");
+
+  assert.match(codex, /\.codex[\\/]config\.toml/);
+  assert.match(codex, /\[mcp_servers\.codex-graft\]/);
+  assert.match(codex, /same MCP (?:id|identifier)/i);
+  assert.match(codex, /graft mcp.*absolute-repository-path/i);
+  assert.match(codex, /do not set.*GRAFT_ROOT.*multiple repositories/is);
+  assert.match(codex, /restart Codex App.*new task/is);
+  assert.match(readme, /same-id project override/i);
+});
+
 test("README development setup uses the community fork and reviewable install commands", () => {
   const readme = read("README.md");
   const development = readme.slice(readme.indexOf("## Development"));
