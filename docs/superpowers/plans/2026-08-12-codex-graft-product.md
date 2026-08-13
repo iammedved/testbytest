@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Base branch is `main` at `fecbd71425347eee188137385b7d106e2bfd634a`; implementation branch is `codex/codex-graft-product` in `D:\CRM\.codex-worktrees\codex-graft`.
-- Do not modify `D:\CRM\Githubclone`.
+- Do not modify the selected target repository.
 - Follow strict RED → GREEN → REFACTOR for behavioral changes. Configuration scaffolds may be generated first, but their contracts need tests before customization.
 - Preserve the existing `graft` binary and the six upstream MCP tool names/aliases.
 - No hooks, telemetry, implicit `--deep`, automatic rule-file edits, silent updates, auto-merge, or auto-publish.

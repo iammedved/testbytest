@@ -260,9 +260,9 @@ git commit -m "docs(product): publish stable App and benchmark contract" -m "Rel
 ### Task 6: Private CRM suite and current baseline
 
 **Files:**
-- Local only, never stage: `<repoRoot>/.codex/graft-benchmark/suite.private.json`
-- Local only, never stage: `<repoRoot>/.codex/graft-benchmark/current-graft.jsonl`
-- Local only, never stage: `<repoRoot>/.codex/graft-benchmark/current-graft-report.json`
+- Local only, never stage: `<repoRoot>/.codex/graft-benchmark/<private-suite>.json`
+- Local only, never stage: `<repoRoot>/.codex/graft-benchmark/<current-run>.jsonl`
+- Local only, never stage: `<repoRoot>/.codex/graft-benchmark/<aggregate-report>.json`
 - Local Git metadata only, never stage: selected repository `.git/info/exclude`
 
 **Interfaces:**
