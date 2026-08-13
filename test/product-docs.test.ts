@@ -17,8 +17,8 @@ test("product documentation states the supported Codex installation and operatin
   assert.match(all, /not affiliated with or endorsed by OpenAI or NanoNets/i);
   assert.match(all, /npm\.cmd ci --ignore-scripts/);
   assert.match(all, /npm\.cmd run build/);
-  assert.match(all, /codex plugin marketplace add/);
-  assert.match(all, /codex plugin add codex-graft@codex-graft-community/);
+  assert.match(all, /npx\.cmd -y @openai\/codex@latest plugin marketplace add/);
+  assert.match(all, /npx\.cmd -y @openai\/codex@latest plugin add codex-graft@codex-graft-community/);
   assert.match(all, /GRAFT_ROOT/);
   assert.match(all, /MCP roots/i);
   assert.match(all, /graft_codex_context/);
@@ -47,13 +47,25 @@ test("product documentation states the supported Codex installation and operatin
 
 test("README keeps the community Codex plugin as the only executable installation path", () => {
   const readme = read("README.md");
+  const supported = readme.slice(0, readme.indexOf("## Upstream historical material"));
 
-  assert.match(readme, /codex plugin add codex-graft@codex-graft-community/);
+  assert.match(supported, /npx\.cmd -y @openai\/codex@latest plugin marketplace add/);
+  assert.match(supported, /npx\.cmd -y @openai\/codex@latest plugin add codex-graft@codex-graft-community/);
+  assert.doesNotMatch(supported, /^codex plugin /m);
   assert.match(readme, /## Upstream historical material \(non-operational\)/);
   assert.match(readme, /not installation or operating instructions for this fork/i);
   assert.doesNotMatch(readme, /^\s*(?:npx\s+[^\n]*|npm\s+install\s+-g\s+[^\n]*)@nanonets\/graft/im);
   assert.doesNotMatch(readme, /^\s*graft init\b/im);
   assert.doesNotMatch(readme, /Where a CLI agent supports user-level `hooks\.json`/i);
+});
+
+test("Windows plugin instructions work when Codex App did not add a global CLI to PATH", () => {
+  const windows = read("docs/WINDOWS_UPDATES.md");
+
+  assert.match(windows, /npx\.cmd -y @openai\/codex@latest plugin marketplace add/);
+  assert.match(windows, /npx\.cmd -y @openai\/codex@latest plugin add codex-graft@codex-graft-community/);
+  assert.match(windows, /Codex App.*does not.*`codex`.*PATH/is);
+  assert.doesNotMatch(windows, /^codex plugin /m);
 });
 
 test("README development setup uses the community fork and reviewable install commands", () => {

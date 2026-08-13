@@ -32,11 +32,11 @@ GitHub Releases are expected to provide a `.tgz` and matching `.sha256` only aft
 .\scripts\windows\Unregister-CodexGraftUpdater.ps1 -Apply
 ```
 
-`-ActivateCodex` is optional and requires `-Apply` plus an existing absolute `-CodexPath`; it invokes the supported CLI boundary, not configuration-file edits. Otherwise activate manually after installation:
+`-ActivateCodex` is optional and requires `-Apply` plus an existing absolute `-CodexPath`; it invokes the supported CLI boundary, not configuration-file edits. Codex App does not automatically provide a global `codex` command in `PATH`, so otherwise activate manually through the official npm CLI after installation:
 
 ```powershell
-codex plugin marketplace add <absolute-package-dir>
-codex plugin add codex-graft@codex-graft-community
+npx.cmd -y @openai/codex@latest plugin marketplace add <absolute-package-dir>
+npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community
 ```
 
 Registration creates `\CodexGraft\CodexGraft-Check` for the current user with `InteractiveToken`, `LeastPrivilege`, and `PT72H`. It calls the updater with no `-Apply`; the task performs the same verified release-metadata check and never performs a background Apply. Registration/unregistration refuse a foreign task rather than replacing or removing it.

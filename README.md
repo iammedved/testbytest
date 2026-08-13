@@ -4,7 +4,7 @@ This is an unofficial community fork of [NanoNets/Graft](https://github.com/Nano
 
 ## Codex quick start (Windows PowerShell 5.1)
 
-Use a local clone as the marketplace root. Node.js 20 or newer is required. The MCP entrypoint is `dist/cli.js`, so build before adding the plugin. `npm.cmd ci --ignore-scripts` prevents lifecycle scripts during dependency installation; `npm.cmd run build` is the explicit, reviewable build step for the required native dependencies and TypeScript output.
+Use a local clone as the marketplace root. Node.js 20 or newer is required. Codex App does not automatically make a global `codex` command available in `PATH`, so the commands below launch the official Codex CLI through `npx.cmd`. The MCP entrypoint is `dist/cli.js`, so build before adding the plugin. `npm.cmd ci --ignore-scripts` prevents lifecycle scripts during dependency installation; `npm.cmd run build` is the explicit, reviewable build step for the required native dependencies and TypeScript output.
 
 ```powershell
 git clone https://github.com/iammedved/testbytest.git codex-graft-community
@@ -12,11 +12,11 @@ Set-Location .\codex-graft-community
 npm.cmd ci --ignore-scripts
 npm.cmd run build
 .\scripts\windows\Configure-CodexGraftCache.ps1 -Apply
-codex plugin marketplace add (Get-Location).Path
-codex plugin add codex-graft@codex-graft-community
+npx.cmd -y @openai/codex@latest plugin marketplace add (Get-Location).Path
+npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community
 ```
 
-Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `codex plugin add codex-graft@codex-graft-community`. Do not edit Codex configuration or plugin-cache files directly.
+Restart Codex App, then start a new task after adding or updating the plugin or changing `CODEX_GRAFT_CACHE_ROOT`. To update a local clone, fetch the reviewed revision, run the same `npm.cmd ci --ignore-scripts` and `npm.cmd run build`, then re-run `npx.cmd -y @openai/codex@latest plugin add codex-graft@codex-graft-community`. Do not edit Codex configuration or plugin-cache files directly.
 
 In a target repository, build only the local structural graph:
 
