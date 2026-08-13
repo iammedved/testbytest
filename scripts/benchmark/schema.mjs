@@ -45,6 +45,15 @@ function fail(code, identifier) {
   throw new BenchmarkSchemaError(code, identifier);
 }
 
+function safely(code, operation) {
+  try {
+    return operation();
+  } catch (error) {
+    if (error instanceof BenchmarkSchemaError) throw error;
+    fail(code);
+  }
+}
+
 function assertObject(value, code) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) fail(code);
   const prototype = Object.getPrototypeOf(value);
@@ -53,9 +62,15 @@ function assertObject(value, code) {
 }
 
 function assertKeys(value, keys, code, identifier) {
-  const actual = Object.keys(value).sort();
+  const ownKeys = Reflect.ownKeys(value);
+  if (ownKeys.some((key) => typeof key !== 'string')) fail(code, identifier);
+  const actual = ownKeys.sort();
   const expected = [...keys].sort();
   if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) fail(code, identifier);
+  for (const key of actual) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) fail(code, identifier);
+  }
 }
 
 function isWellFormed(value) {
@@ -119,8 +134,7 @@ function parseInteger(value, maximum, code, identifier, nullable = false) {
 
 function parseTask(value) {
   const task = assertObject(value, 'task_object');
-  const identifier = typeof task.id === 'string' && IDENTIFIER.test(task.id) ? task.id : undefined;
-  assertKeys(task, TASK_KEYS, 'task_unknown_keys', identifier);
+  assertKeys(task, TASK_KEYS, 'task_unknown_keys');
   const id = parseIdentifier(task.id, 'task_id');
   if (!CATEGORIES.has(task.category)) fail('task_category', id);
   const prompt = parsePrompt(task.prompt, id);
@@ -132,10 +146,10 @@ function parseTask(value) {
   return { id, category: task.category, prompt, expectedFiles, topK: task.topK };
 }
 
-export function parseSuite(value) {
+function parseSuiteValue(value) {
   const suite = assertObject(value, 'suite_object');
+  assertKeys(suite, SUITE_KEYS, 'suite_unknown_keys');
   const identifier = typeof suite.suiteId === 'string' && IDENTIFIER.test(suite.suiteId) ? suite.suiteId : undefined;
-  assertKeys(suite, SUITE_KEYS, 'suite_unknown_keys', identifier);
   if (suite.schemaVersion !== 1) fail('suite_schema_version', identifier);
   const suiteId = parseIdentifier(suite.suiteId, 'suite_id');
   if (!VISIBILITIES.has(suite.visibility)) fail('suite_visibility', suiteId);
@@ -145,10 +159,14 @@ export function parseSuite(value) {
   return { schemaVersion: 1, suiteId, visibility: suite.visibility, tasks };
 }
 
-export function parseRunRecord(value) {
+export function parseSuite(value) {
+  return safely('suite_invalid_input', () => parseSuiteValue(value));
+}
+
+function parseRunRecordValue(value) {
   const record = assertObject(value, 'record_object');
+  assertKeys(record, RECORD_KEYS, 'record_unknown_keys');
   const identifier = typeof record.taskId === 'string' && IDENTIFIER.test(record.taskId) ? record.taskId : undefined;
-  assertKeys(record, RECORD_KEYS, 'record_unknown_keys', identifier);
   if (record.schemaVersion !== 1) fail('record_schema_version', identifier);
   const suiteId = parseIdentifier(record.suiteId, 'record_suite_id');
   const runId = parseIdentifier(record.runId, 'record_run_id');
@@ -169,6 +187,10 @@ export function parseRunRecord(value) {
     schemaVersion: 1, suiteId, runId, taskId, mode: record.mode, returnedFiles,
     wallMs, toolCalls, inputTokens, outputTokens, errorCode: record.errorCode,
   };
+}
+
+export function parseRunRecord(value) {
+  return safely('record_invalid_input', () => parseRunRecordValue(value));
 }
 
 export function parseRunRecordsJsonl(value) {

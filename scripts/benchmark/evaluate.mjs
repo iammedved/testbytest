@@ -22,10 +22,22 @@ function mean(values) {
 
 function parseOptions(options) {
   if (options === undefined) return { details: false };
-  if (options === null || typeof options !== 'object' || Array.isArray(options)) fail('evaluate_options');
-  const keys = Object.keys(options);
-  if (keys.length !== 1 || keys[0] !== 'details' || typeof options.details !== 'boolean') fail('evaluate_options');
-  return { details: options.details };
+  try {
+    if (
+      options === null || typeof options !== 'object' || Array.isArray(options) ||
+      Object.getPrototypeOf(options) !== Object.prototype
+    ) fail('evaluate_options');
+    const keys = Reflect.ownKeys(options);
+    if (keys.length !== 1 || keys[0] !== 'details') fail('evaluate_options');
+    const descriptor = Object.getOwnPropertyDescriptor(options, 'details');
+    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value') || typeof descriptor.value !== 'boolean') {
+      fail('evaluate_options');
+    }
+    return { details: descriptor.value };
+  } catch (error) {
+    if (error instanceof BenchmarkSchemaError) throw error;
+    fail('evaluate_options');
+  }
 }
 
 function evaluateMode(tasks, records, includeDetails) {
@@ -78,7 +90,7 @@ function evaluateMode(tasks, records, includeDetails) {
   return includeDetails ? { metrics, details } : { metrics };
 }
 
-export function evaluateSuite(suiteValue, recordValues, optionsValue) {
+function evaluateSuiteValue(suiteValue, recordValues, optionsValue) {
   const suite = parseSuite(suiteValue);
   if (!Array.isArray(recordValues)) fail('evaluate_records');
   const records = recordValues.map(parseRunRecord);
@@ -109,4 +121,13 @@ export function evaluateSuite(suiteValue, recordValues, optionsValue) {
   const report = { schemaVersion: 1, suiteId: suite.suiteId, taskCount: suite.tasks.length, byMode };
   if (options.details) report.details = { byMode: detailsByMode };
   return report;
+}
+
+export function evaluateSuite(suiteValue, recordValues, optionsValue) {
+  try {
+    return evaluateSuiteValue(suiteValue, recordValues, optionsValue);
+  } catch (error) {
+    if (error instanceof BenchmarkSchemaError) throw error;
+    fail('evaluate_invalid_input');
+  }
 }

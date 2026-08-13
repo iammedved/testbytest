@@ -59,6 +59,41 @@ test('rejects unknown keys, duplicate task ids, invalid enums, and unsafe text b
   assert.throws(() => parseRunRecord(changed(record, { errorCode: 'x'.repeat(129) })), /record_error_code/);
 });
 
+test('rejects hidden, symbolic, and accessor properties without leaking getter errors', () => {
+  for (const [kind, value] of [
+    ['suite', { ...suite }],
+    ['task', { ...suite.tasks[0] }],
+    ['record', { ...record }],
+  ] as const) {
+    Object.defineProperty(value, 'unexpectedSecret', { value: 'PRIVATE_HIDDEN', enumerable: false });
+    const input = kind === 'suite' ? value : kind === 'task' ? { ...suite, tasks: [value] } : value;
+    assert.throws(() => kind === 'record' ? parseRunRecord(input) : parseSuite(input), /_(?:unknown_keys|object)/);
+  }
+
+  const symbolic = { ...suite } as Record<PropertyKey, unknown>;
+  symbolic[Symbol('PRIVATE_SYMBOL')] = true;
+  assert.throws(() => parseSuite(symbolic), /suite_(?:unknown_keys|object)/);
+
+  for (const [kind, value] of [
+    ['suite', { ...suite }],
+    ['task', { ...suite.tasks[0] }],
+    ['record', { ...record }],
+  ] as const) {
+    const field = kind === 'suite' ? 'suiteId' : kind === 'task' ? 'prompt' : 'taskId';
+    Object.defineProperty(value, field, { enumerable: true, get() { throw new Error('PRIVATE_GETTER_LEAK'); } });
+    const input = kind === 'suite' ? value : kind === 'task' ? { ...suite, tasks: [value] } : value;
+    let error: unknown;
+    try {
+      kind === 'record' ? parseRunRecord(input) : parseSuite(input);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /benchmark_schema:/);
+    assert.equal(error.message.includes('PRIVATE_GETTER_LEAK'), false);
+  }
+});
+
 test('rejects non-normalized, secret-like, controlled, and duplicate repository paths without reflecting them', () => {
   const hostile = [
     'C:/private/file.ts', '/root/file.ts', '\\\\server\\share\\file.ts', 'src\\file.ts',

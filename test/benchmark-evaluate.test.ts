@@ -95,3 +95,33 @@ test('fails closed for duplicate, unknown, mixed-suite, and mixed-task records',
   assert.throws(() => evaluateSuite(suite, [{ ...records[0], taskId: 'unknown' }]), /evaluate_unknown_task/);
   assert.throws(() => evaluateSuite(suite, [records[0], { ...records[1], runId: 'run-02' }]), /evaluate_mixed_run/);
 });
+
+test('rejects accessor and hidden evaluator options with a safe fixed error', () => {
+  const accessor = {} as { details?: boolean };
+  Object.defineProperty(accessor, 'details', { enumerable: true, get() { throw new Error('PRIVATE_OPTIONS_LEAK'); } });
+  let error: unknown;
+  try {
+    evaluateSuite(suite, records, accessor);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /evaluate_options/);
+  assert.equal(error.message.includes('PRIVATE_OPTIONS_LEAK'), false);
+
+  const hidden = { details: false };
+  Object.defineProperty(hidden, 'unexpectedSecret', { value: true, enumerable: false });
+  assert.throws(() => evaluateSuite(suite, records, hidden), /evaluate_options/);
+
+  const hostileRecords = [...records];
+  Object.defineProperty(hostileRecords, 1, { enumerable: true, get() { throw new Error('PRIVATE_RECORDS_LEAK'); } });
+  let recordsError: unknown;
+  try {
+    evaluateSuite(suite, hostileRecords);
+  } catch (caught) {
+    recordsError = caught;
+  }
+  assert.ok(recordsError instanceof Error);
+  assert.match(recordsError.message, /benchmark_schema:evaluate_invalid_input/);
+  assert.equal(recordsError.message.includes('PRIVATE_RECORDS_LEAK'), false);
+});
