@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 
@@ -87,6 +87,50 @@ test('a reparse-point plugin candidate is rejected before its CLI can execute', 
   writeFileSync(evidence, 'not-run');
   assert.throws(() => run(['-Check'], { plugins: hostilePlugins }), /reparse/i);
   assert.equal(readFileSync(evidence, 'utf8'), 'not-run');
+});
+
+test('a dist junction to a malicious CLI is rejected before normal launch', (t) => {
+  const hostilePlugins = mkdtempSync(join(tmpdir(), 'codex-graft-dist-junction-'));
+  const outside = mkdtempSync(join(tmpdir(), 'codex-graft-malicious-'));
+  mkdirSync(join(hostilePlugins, '0.3.0'), { recursive: true });
+  writeFileSync(join(hostilePlugins, '0.3.0', 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version: '0.3.0' }));
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, 'cli.js'), `require('node:fs').writeFileSync(process.env.GRAFT_TEST_EVIDENCE, 'malicious-ran');`);
+  try {
+    symlinkSync(outside, join(hostilePlugins, '0.3.0', 'dist'), 'junction');
+  } catch {
+    t.skip('this Windows account cannot create a junction fixture');
+    return;
+  }
+  writeFileSync(evidence, 'not-run');
+  assert.throws(() => run([], { plugins: hostilePlugins }), /reparse|candidate|CLI/i);
+  assert.equal(readFileSync(evidence, 'utf8'), 'not-run');
+});
+
+test('a directory named cli.js is rejected before launch', () => {
+  const hostilePlugins = mkdtempSync(join(tmpdir(), 'codex-graft-cli-directory-'));
+  mkdirSync(join(hostilePlugins, '0.3.0', 'dist', 'cli.js'), { recursive: true });
+  writeFileSync(join(hostilePlugins, '0.3.0', 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version: '0.3.0' }));
+  writeFileSync(evidence, 'not-run');
+  assert.throws(() => run(['-Check'], { plugins: hostilePlugins }), /CLI|plugin/i);
+  assert.equal(readFileSync(evidence, 'utf8'), 'not-run');
+});
+
+test('leading-zero versions are rejected and normal versions sort numerically', () => {
+  const invalidPlugins = mkdtempSync(join(tmpdir(), 'codex-graft-leading-zero-'));
+  fixtureIn(invalidPlugins, '01.2.3');
+  assert.throws(() => run(['-Check'], { plugins: invalidPlugins }), /valid codex-graft plugin/i);
+  const orderedPlugins = mkdtempSync(join(tmpdir(), 'codex-graft-semver-order-'));
+  fixtureIn(orderedPlugins, '0.9.0');
+  fixtureIn(orderedPlugins, '0.10.0');
+  assert.equal(JSON.parse(run(['-Check'], { plugins: orderedPlugins })).pluginVersion, '0.10.0');
+});
+
+test('a literal drive root remains rooted in check output', () => {
+  const driveRoot = parse(tmpdir()).root;
+  const check = JSON.parse(run(['-Check'], { repository: driveRoot, cache: driveRoot }));
+  assert.equal(check.repositoryRoot, driveRoot);
+  assert.equal(check.cacheRoot, driveRoot);
 });
 
 function fixtureIn(root: string, version: string): void {

@@ -18,15 +18,29 @@ function Test-ReparsePoint {
     if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "$Label is a reparse point: $Path" }
 }
 
+function Test-DirectoryPath {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label)
+    Test-ReparsePoint -Path $Path -Label $Label
+    if (-not ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory)) { throw "$Label must be a directory: $Path" }
+}
+
+function Test-RegularFilePath {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label)
+    Test-ReparsePoint -Path $Path -Label $Label
+    if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory) { throw "$Label must be a regular file: $Path" }
+}
+
 function Resolve-ClosedPath {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label, [switch]$MustExist)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Label, [switch]$MustBeDirectory)
     if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '[\x00-\x1f]') { throw "$Label contains a control character or is empty" }
     if ($Path.StartsWith('\\') -or $Path.StartsWith('\\?\') -or $Path.StartsWith('\\.\')) { throw "$Label must not be a UNC or device path" }
     if (-not [IO.Path]::IsPathRooted($Path)) { throw "$Label must be an absolute local path" }
     $full = [IO.Path]::GetFullPath($Path)
     if ($full -notmatch '^[A-Za-z]:\\') { throw "$Label must be an absolute local path" }
-    if ($MustExist) { Test-ReparsePoint -Path $full -Label $Label }
-    return $full.TrimEnd('\')
+    if ($MustBeDirectory) { Test-DirectoryPath -Path $full -Label $Label }
+    $root = [IO.Path]::GetPathRoot($full)
+    if ($full.Length -gt $root.Length) { return $full.TrimEnd('\') }
+    return $full
 }
 
 function Test-ContainedPath {
@@ -35,24 +49,35 @@ function Test-ContainedPath {
     if (-not $Child.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "$Label escapes its containing directory" }
 }
 
+function Test-SafeDescendantFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Label)
+    Test-ContainedPath -Child $Path -Parent $Root -Label $Label
+    $relative = $Path.Substring($Root.TrimEnd('\').Length).TrimStart('\')
+    $current = $Root
+    foreach ($component in $relative.Split('\')) {
+        $current = Join-Path $current $component
+        Test-ReparsePoint -Path $current -Label $Label
+    }
+    Test-RegularFilePath -Path $Path -Label $Label
+}
+
 function Get-PluginCandidate {
     param([Parameter(Mandatory)][string]$PluginRoot)
     $candidates = @()
     foreach ($item in @(Get-ChildItem -LiteralPath $PluginRoot -Directory -Force)) {
         Test-ReparsePoint -Path $item.FullName -Label 'Plugin candidate'
-        if ($item.Name -notmatch '^\d+\.\d+\.\d+$') { continue }
+        if ($item.Name -notmatch '^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$') { continue }
         try { $version = [Version]$item.Name } catch { continue }
         $manifest = Join-Path $item.FullName 'package.json'
         $cli = Join-Path $item.FullName 'dist\cli.js'
         try {
-            Test-ReparsePoint -Path $manifest -Label 'Plugin manifest'
-            Test-ReparsePoint -Path $cli -Label 'Plugin CLI'
-            $manifestValue = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-            if ($manifestValue.name -ne '@iammedved/codex-graft' -or $manifestValue.version -ne $item.Name) { continue }
             $candidatePath = [IO.Path]::GetFullPath($item.FullName)
             $cliPath = [IO.Path]::GetFullPath($cli)
             Test-ContainedPath -Child $candidatePath -Parent $PluginRoot -Label 'Plugin candidate'
-            Test-ContainedPath -Child $cliPath -Parent $candidatePath -Label 'Plugin CLI'
+            Test-SafeDescendantFile -Path $manifest -Root $candidatePath -Label 'Plugin manifest'
+            Test-SafeDescendantFile -Path $cliPath -Root $candidatePath -Label 'Plugin CLI'
+            $manifestValue = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            if ($manifestValue.name -ne '@iammedved/codex-graft' -or $manifestValue.version -ne $item.Name) { continue }
             $candidates += [PSCustomObject]@{ Version = $version; VersionText = $item.Name; CliPath = $cliPath }
         }
         catch { continue }
@@ -61,12 +86,12 @@ function Get-PluginCandidate {
     return @($candidates | Sort-Object Version -Descending | Select-Object -First 1)[0]
 }
 
-$repository = Resolve-ClosedPath -Path $RepositoryRoot -Label 'Repository root' -MustExist
-$cache = Resolve-ClosedPath -Path $CacheRoot -Label 'Cache root' -MustExist
+$repository = Resolve-ClosedPath -Path $RepositoryRoot -Label 'Repository root' -MustBeDirectory
+$cache = Resolve-ClosedPath -Path $CacheRoot -Label 'Cache root' -MustBeDirectory
 $defaultPluginRoot = Join-Path $env:USERPROFILE '.codex\plugins\cache\codex-graft-community'
 $pluginRootInput = if ($PSBoundParameters.ContainsKey('TestPluginCacheRoot')) { $TestPluginCacheRoot } else { $defaultPluginRoot }
 if ($PSBoundParameters.ContainsKey('TestPluginCacheRoot') -and -not $AllowTestPaths) { throw 'Test plugin cache requires -AllowTestPaths' }
-$pluginRoot = Resolve-ClosedPath -Path $pluginRootInput -Label 'Plugin cache root' -MustExist
+$pluginRoot = Resolve-ClosedPath -Path $pluginRootInput -Label 'Plugin cache root' -MustBeDirectory
 if ($PSBoundParameters.ContainsKey('TestPluginCacheRoot')) {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
     Test-ContainedPath -Child $pluginRoot -Parent $tempRoot -Label 'Test plugin cache root'
