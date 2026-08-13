@@ -32,7 +32,7 @@ function ConvertTo-CodexGraftTomlString { param([string]$Value) return '"' + $Va
 
 function New-CodexGraftBlock {
     param([string]$LauncherPath, [string]$RepositoryRoot, [string]$CacheRoot, [string]$BridgeRoot)
-    $q = { param($v) "'" + $v.Replace("'", "''") + "'" }
+    $q = { param($v) ConvertTo-CodexGraftTomlString -Value $v }
     return '# codex-graft-project-bridge:v1' + "`r`n" + '[mcp_servers.codex-graft]' + "`r`n" + 'command = "powershell.exe"' + "`r`n" + 'args = [' + "`r`n" +
         '  "-NoProfile",' + "`r`n" + '  "-ExecutionPolicy",' + "`r`n" + '  "Bypass",' + "`r`n" + '  "-File",' + "`r`n" +
         '  ' + (& $q $LauncherPath) + ',' + "`r`n" + '  "-RepositoryRoot",' + "`r`n" + '  ' + (& $q $RepositoryRoot) + ',' + "`r`n" +

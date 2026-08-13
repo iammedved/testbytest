@@ -82,15 +82,18 @@ function Get-PluginCandidate {
         if ($item.Name -notmatch '^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$') { continue }
         try { $version = [Version]$item.Name } catch { continue }
         $manifest = Join-Path $item.FullName 'package.json'
+        $pluginManifest = Join-Path $item.FullName '.codex-plugin\plugin.json'
         $cli = Join-Path $item.FullName 'dist\cli.js'
         try {
             $candidatePath = [IO.Path]::GetFullPath($item.FullName)
             $cliPath = [IO.Path]::GetFullPath($cli)
             Test-ContainedPath -Child $candidatePath -Parent $PluginRoot -Label 'Plugin candidate'
             Test-SafeDescendantFile -Path $manifest -Root $candidatePath -Label 'Plugin manifest'
+            Test-SafeDescendantFile -Path $pluginManifest -Root $candidatePath -Label 'Plugin plugin manifest'
             Test-SafeDescendantFile -Path $cliPath -Root $candidatePath -Label 'Plugin CLI'
             $manifestValue = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-            if ($manifestValue.name -ne '@iammedved/codex-graft' -or $manifestValue.version -ne $item.Name) { continue }
+            $pluginManifestValue = Get-Content -LiteralPath $pluginManifest -Raw | ConvertFrom-Json
+            if ($manifestValue.name -ne '@iammedved/codex-graft' -or $manifestValue.version -ne $item.Name -or $pluginManifestValue.name -ne 'codex-graft' -or $pluginManifestValue.version -ne $item.Name) { continue }
             $candidates += [PSCustomObject]@{ Version = $version; VersionText = $item.Name; CliPath = $cliPath }
         }
         catch { continue }

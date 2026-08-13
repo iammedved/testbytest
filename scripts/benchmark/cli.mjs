@@ -141,18 +141,19 @@ function within(directory, candidate) {
     comparison.startsWith(`${process.platform === 'win32' ? from.toLowerCase() : from}/`);
 }
 
-function assertPrivateDetailsOutput(output) {
+function assertPrivateOutput(output, requiredRepository, code) {
   const absolute = assertNoLinkAncestry(output);
   const parent = dirname(absolute);
-  const rootResult = git(parent, ['rev-parse', '--show-toplevel']);
-  if (rootResult.status !== 0 || !rootResult.stdout) fail('details_private_output');
+  const rootResult = git(requiredRepository ?? parent, ['rev-parse', '--show-toplevel']);
+  if (rootResult.status !== 0 || !rootResult.stdout) fail(code);
   const repository = assertNoLinkAncestry(rootResult.stdout);
+  if (requiredRepository && resolve(repository) !== resolve(requiredRepository)) fail(code);
   const privateRoot = resolve(repository, '.codex', 'graft-benchmark');
-  if (!within(privateRoot, absolute) || absolute === privateRoot) fail('details_private_output');
+  if (!within(privateRoot, absolute) || absolute === privateRoot) fail(code);
   const repositoryRelative = relative(repository, absolute).replaceAll('\\', '/');
-  if (git(repository, ['ls-files', '--error-unmatch', '--', repositoryRelative]).status === 0) fail('details_private_output');
+  if (git(repository, ['ls-files', '--error-unmatch', '--', repositoryRelative]).status === 0) fail(code);
   const ignored = git(repository, ['check-ignore', '-v', '--no-index', '--', repositoryRelative]);
-  if (ignored.status !== 0 || !/(?:^|[\\/])\.git[\\/]info[\\/]exclude:/iu.test(ignored.stdout)) fail('details_private_output');
+  if (ignored.status !== 0 || !/(?:^|[\\/])\.git[\\/]info[\\/]exclude:/iu.test(ignored.stdout)) fail(code);
   return absolute;
 }
 
@@ -228,7 +229,7 @@ function evaluateCommand(tokens) {
   let output = Object.hasOwn(values, '--out') ? resolve(values['--out']) : undefined;
   if (details && !output) fail('details_require_output');
   if (booleans.has('--replace') && !output) fail('replace_requires_output');
-  if (details) output = assertPrivateDetailsOutput(output);
+  if (details) output = assertPrivateOutput(output, undefined, 'details_private_output');
   const report = evaluateSuite(suite, records, { details });
   const encoded = `${JSON.stringify(report, null, 2)}\n`;
   if (output) atomicWrite(output, encoded, booleans.has('--replace'));
@@ -244,7 +245,8 @@ function collectCommand(tokens) {
   const graftCliValue = required(values, '--graft-cli');
   if (!isAbsolute(graftCliValue)) fail('absolute_path_required');
   const graftCli = regularFile(graftCliValue);
-  const output = resolve(required(values, '--out'));
+  let output = resolve(required(values, '--out'));
+  if (suite.visibility === 'private') output = assertPrivateOutput(output, repository, 'private_output');
   const runId = Object.hasOwn(values, '--run-id') ? values['--run-id'] : `${mode}-${Date.now()}-${randomUUID()}`;
   const records = suite.tasks.map((task) => collectTask(task, suite.suiteId, runId, mode, repository, graftCli));
   atomicWrite(output, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`, booleans.has('--replace'));

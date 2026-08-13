@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -14,6 +14,8 @@ function fixture(version: string, evidence: string): string {
   const root = join(pluginCacheRoot, version);
   mkdirSync(join(root, 'dist'), { recursive: true });
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version }));
+  mkdirSync(join(root, '.codex-plugin'), { recursive: true });
+  writeFileSync(join(root, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'codex-graft', version }));
   writeFileSync(join(root, 'dist', 'cli.js'), `require('node:fs').writeFileSync(process.env.GRAFT_TEST_EVIDENCE, JSON.stringify(process.argv.slice(2)));`);
   return root;
 }
@@ -82,6 +84,9 @@ test('hostile inputs reject before a candidate CLI can execute', () => {
   const cases: Array<{ name: string; repository?: string; cache?: string; setup?: (root: string) => void }> = [
     { name: 'mismatched package name', setup: root => { fixtureIn(root, '0.3.0'); writeFileSync(join(root, '0.3.0', 'package.json'), JSON.stringify({ name: 'other', version: '0.3.0' })); } },
     { name: 'mismatched manifest version', setup: root => { fixtureIn(root, '0.3.0'); writeFileSync(join(root, '0.3.0', 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version: '0.3.1' })); } },
+    { name: 'missing plugin manifest', setup: root => { fixtureIn(root, '0.3.0'); rmSync(join(root, '0.3.0', '.codex-plugin'), { recursive: true }); } },
+    { name: 'foreign plugin manifest name', setup: root => { fixtureIn(root, '0.3.0'); writeFileSync(join(root, '0.3.0', '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'foreign-plugin', version: '0.3.0' })); } },
+    { name: 'mismatched plugin manifest version', setup: root => { fixtureIn(root, '0.3.0'); writeFileSync(join(root, '0.3.0', '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'codex-graft', version: '0.3.1' })); } },
     { name: 'invalid semver directory', setup: root => fixtureIn(root, 'not-semver') },
     { name: 'missing CLI', setup: root => { mkdirSync(join(root, '0.3.0'), { recursive: true }); writeFileSync(join(root, '0.3.0', 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version: '0.3.0' })); } },
     { name: 'drive-relative repository', repository: 'C:relative' },
@@ -187,6 +192,8 @@ test('a reparse-point ancestor of every supplied root is rejected before CLI exe
 function fixtureIn(root: string, version: string): void {
   mkdirSync(join(root, version, 'dist'), { recursive: true });
   writeFileSync(join(root, version, 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version }));
+  mkdirSync(join(root, version, '.codex-plugin'), { recursive: true });
+  writeFileSync(join(root, version, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'codex-graft', version }));
   writeFileSync(join(root, version, 'dist', 'cli.js'), '');
 }
 
@@ -238,7 +245,7 @@ test('configurator Apply installs one owned block and preserves unrelated TOML i
   assert.equal(once.includes(unrelated), true);
   assert.equal((once.match(/\[mcp_servers\.codex-graft\]/g) ?? []).length, 1);
   assert.equal(once.includes('# codex-graft-project-bridge:v1'), true);
-  assert.equal(once.includes(`cwd = '${roots.bridge}'`), true);
+  assert.equal(once.includes(`cwd = ${JSON.stringify(roots.bridge)}`), true);
   assert.equal(once.includes('required = true'), true);
   assert.equal(once.includes('tool_timeout_sec = 30'), true);
   assert.equal(once.includes('GRAFT_ROOT'), false);

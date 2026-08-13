@@ -16,11 +16,11 @@ function run(args: string[]) {
   });
 }
 
-function suite(taskCount = 1) {
+function suite(taskCount = 1, visibility: 'private' | 'public' = 'private') {
   return {
     schemaVersion: 1,
     suiteId: 'cli-smoke',
-    visibility: 'private',
+    visibility,
     tasks: Array.from({ length: taskCount }, (_, index) => ({
       id: `task-${index + 1}`,
       category: 'navigation',
@@ -135,7 +135,7 @@ test('collect-graft invokes the exact CLI argv and records only ordered unique r
   const fakeCli = join(root, 'fake-graft.mjs');
   const evidence = join(root, 'argv.jsonl');
   const outFile = join(root, 'runs.jsonl');
-  writeFileSync(suiteFile, JSON.stringify(suite(2)));
+  writeFileSync(suiteFile, JSON.stringify(suite(2, 'public')));
   writeFileSync(fakeCli, `
 import { appendFileSync } from 'node:fs';
 const args = process.argv.slice(2);
@@ -180,4 +180,21 @@ process.stdout.write(JSON.stringify({ query: args[1], mode: 'lexical', hits: [
   assert.equal(new Set(one.map((entry) => entry.runId)).size, 1);
   assert.equal(new Set(two.map((entry) => entry.runId)).size, 1);
   assert.notEqual(one[0].runId, two[0].runId);
+});
+
+test('private collect-graft writes only under the repository ignored benchmark directory', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-benchmark-private-collect-'));
+  const outputRoot = privateOutputRoot(root);
+  const suiteFile = join(root, 'suite.json');
+  const fakeCli = join(root, 'fake-graft.mjs');
+  const ordinary = join(root, 'ordinary.jsonl');
+  const privateOutput = join(outputRoot, 'runs.jsonl');
+  writeFileSync(suiteFile, JSON.stringify(suite()));
+  writeFileSync(fakeCli, "process.stdout.write(JSON.stringify({hits:[]}));");
+  const args = ['collect-graft', '--suite', suiteFile, '--repo', root, '--mode', 'current-graft', '--graft-cli', fakeCli];
+  assert.equal(run([...args, '--out', ordinary]).status, 1);
+  assert.equal(existsSync(ordinary), false);
+  const accepted = run([...args, '--out', privateOutput]);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(existsSync(privateOutput), true);
 });

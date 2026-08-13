@@ -70,14 +70,15 @@ function writeHelper(rootPath: string, name: string, body: string): string {
 }
 
 function tomlPath(path: string): string { return path.replace(/\\/g, '\\\\'); }
+function tomlString(path: string): string { return JSON.stringify(path); }
 
 function managedBlock(roots: { repository: string; cache: string; bridge: string }, eol: string): string {
   const launcher = join(roots.bridge, 'Start-CodexGraftMcp.ps1');
   return [
     '# codex-graft-project-bridge:v1', '[mcp_servers.codex-graft]', 'command = "powershell.exe"', 'args = [',
-    '  "-NoProfile",', '  "-ExecutionPolicy",', '  "Bypass",', '  "-File",', `  '${launcher}',`,
-    '  "-RepositoryRoot",', `  '${roots.repository}',`, '  "-CacheRoot",', `  '${roots.cache}',`, ']',
-    `cwd = '${roots.bridge}'`, 'required = true', 'tool_timeout_sec = 30', '',
+    '  "-NoProfile",', '  "-ExecutionPolicy",', '  "Bypass",', '  "-File",', `  ${tomlString(launcher)},`,
+    '  "-RepositoryRoot",', `  ${tomlString(roots.repository)},`, '  "-CacheRoot",', `  ${tomlString(roots.cache)},`, ']',
+    `cwd = ${tomlString(roots.bridge)}`, 'required = true', 'tool_timeout_sec = 30', '',
   ].join(eol);
 }
 
@@ -140,6 +141,30 @@ test('state span excludes following comments', () => {
   const command = `Import-Module ${psQuote(modulePath)}; $b=New-CodexGraftBlock -LauncherPath 'C:\\x\\l.ps1' -RepositoryRoot 'C:\\x\\r' -CacheRoot 'C:\\x\\c' -BridgeRoot 'C:\\x\\b'; $s=Get-CodexGraftConfigState -Text ($b + '# keep\`n') -RepositoryRoot 'C:\\x\\r' -CacheRoot 'C:\\x\\c' -LauncherPath 'C:\\x\\l.ps1' -BridgeRoot 'C:\\x\\b' -UserProfile 'C:\\x'; if($s.End -ne $b.TrimEnd("\`r","\`n").Length){exit 2}`;
   const result = runPowerShell('powershell.exe', command);
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('apostrophe paths remain valid TOML through check apply idempotence and rollback in both hosts', () => {
+  for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    const sandbox = mkdtempSync(join(tmpdir(), "codex-graft-toml-apostrophe-"));
+    try {
+      const roots = { repository: join(sandbox, "repo's"), cache: join(sandbox, "cache's"), bridge: join(sandbox, "bridge's") };
+      const config = join(roots.repository, '.codex', 'config.toml');
+      const profile = join(roots.repository, '..', 'profile');
+      const original = Buffer.from(legacyBlock(roots, profile, '\n') + '# preserve these bytes\n', 'utf8');
+      mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+      mkdirSync(roots.cache, { recursive: true });
+      writeFileSync(config, original);
+      assert.equal(JSON.parse(runConfigurator(roots, [], shell).stdout).action, 'check');
+      runConfigurator(roots, ['-Apply'], shell);
+      const first = readFileSync(config);
+      assert.equal(first.includes(Buffer.from("repo's", 'utf8')), true);
+      assert.deepEqual(first.subarray(first.length - '# preserve these bytes\n'.length), Buffer.from('# preserve these bytes\n'), `${shell} must preserve unrelated suffix bytes`);
+      runConfigurator(roots, ['-Apply'], shell);
+      assert.deepEqual(readFileSync(config), first, `${shell} apply must be idempotent`);
+      runConfigurator(roots, ['-Rollback', '-Apply'], shell);
+      assert.deepEqual(readFileSync(config), original, `${shell} rollback must restore exact bytes`);
+    } finally { rmSync(sandbox, { recursive: true, force: true }); }
+  }
 });
 
 test('PID cleanup evidence distinguishes a reused PID from the original helper identity', async () => {
