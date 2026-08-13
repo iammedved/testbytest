@@ -277,6 +277,23 @@ test('configurator rejects a documented multiline legacy block with an extra arg
   assert.equal(existsSync(roots.bridge), false);
 });
 
+test('configurator rejects foreign env keys and nested codex-graft tables after legacy cache', () => {
+  for (const [name, suffix] of [
+    ['foreign env key', 'FOREIGN = "x"\n'],
+    ['nested codex-graft table', '[mcp_servers.codex-graft.env.foreign]\nvalue = "x"\n'],
+  ] as const) {
+    const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-legacy-tail-'));
+    const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+    const profile = join(root, 'profile');
+    const plugin = join(profile, '.codex', 'plugins', 'cache', 'codex-graft-community', 'codex-graft', '0.1.0');
+    mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+    mkdirSync(roots.cache, { recursive: true });
+    writeFileSync(join(roots.repository, '.codex', 'config.toml'), `[mcp_servers.codex-graft]\ncommand = "node"\nargs = [\n  '${plugin}\\dist\\cli.js',\n  "mcp",\n  '${roots.repository}',\n]\ncwd = '${plugin}'\nrequired = true\ntool_timeout_sec = 30\n\n[mcp_servers.codex-graft.env]\nCODEX_GRAFT_CACHE_ROOT = '${roots.cache}'\n${suffix}`);
+    assert.throws(() => runConfigurator([], roots), /exact legacy|unowned|unknown|foreign|ambiguous|invalid TOML/i, name);
+    assert.equal(existsSync(roots.bridge), false, name);
+  }
+});
+
 test('configurator fails closed on unowned bridge content and duplicate managed sections', () => {
   const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-reject-'));
   const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };

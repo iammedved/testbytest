@@ -94,6 +94,8 @@ function Get-CodexGraftConfigState {
     $marker = '# codex-graft-project-bridge:v1'
     $markers = ([regex]::Matches($Text, [regex]::Escape($marker))).Count
     $headers = [regex]::Matches($Text, '(?m)^\[mcp_servers\.codex-graft(?:\.env)?\][ \t]*\r?$')
+    $descendantHeaders = [regex]::Matches($Text, '(?m)^\[mcp_servers\.codex-graft\.[^\]\r\n]+\][ \t]*\r?$')
+    if (@($descendantHeaders | Where-Object { $_.Value.Trim() -ne '[mcp_servers.codex-graft.env]' }).Count -gt 0 -or ($markers -and $descendantHeaders.Count -gt 0)) { throw 'Unknown or nested codex-graft TOML section' }
     if ($markers -gt 1 -or $headers.Count -gt 2) { throw 'Duplicate or ambiguous codex-graft TOML' }
     if ($headers.Count -eq 2 -and ($headers[0].Value.Trim() -ne '[mcp_servers.codex-graft]' -or $headers[1].Value.Trim() -ne '[mcp_servers.codex-graft.env]')) { throw 'Duplicate codex-graft section' }
     if ($headers.Count -eq 0) { if ($markers) { throw 'Managed marker has no section' }; return [pscustomobject]@{ HasOwnedBlock=$false; Legacy=$false; Start=-1; End=-1 } }
@@ -101,7 +103,15 @@ function Get-CodexGraftConfigState {
     $start = if ($markers) { $Text.IndexOf($marker) } else { $headers[0].Index }
     if ($markers -and $markers -ne 1 -or ($markers -and $Text.IndexOf($marker) -gt $headers[0].Index)) { throw 'Malformed managed marker' }
     if ($headers.Count -eq 2) { $base = $headers[1].Index + $headers[1].Length; $next = [regex]::Match($Text.Substring($base), '(?m)^\['); $end = if ($next.Success) { $base + $next.Index } else { $Text.Length } } else { $base = $headers[0].Index + $headers[0].Length; $next = [regex]::Match($Text.Substring($base), '(?m)^\['); $end = if ($next.Success) { $base + $next.Index } else { $Text.Length } }
-    if (-not $markers -and $headers.Count -eq 2) { $legacyEnd = [regex]::Match($Text.Substring($headers[1].Index), '(?m)^CODEX_GRAFT_CACHE_ROOT = .+$'); if ($legacyEnd.Success) { $end = $headers[1].Index + $legacyEnd.Index + $legacyEnd.Length } }
+    if (-not $markers -and $headers.Count -eq 2) {
+        $legacyEnd = [regex]::Match($Text.Substring($headers[1].Index), '(?m)^CODEX_GRAFT_CACHE_ROOT = .+$')
+        if ($legacyEnd.Success) {
+            $legacyAbsoluteEnd = $headers[1].Index + $legacyEnd.Index + $legacyEnd.Length
+            $legacyTail = $Text.Substring($legacyAbsoluteEnd, $end - $legacyAbsoluteEnd)
+            if (@($legacyTail -split "`r?`n" | Where-Object { $_ -notmatch '^[ \t]*(?:#.*)?$' }).Count -gt 0) { throw 'Unowned codex-graft section contains foreign env keys' }
+            $end = $legacyAbsoluteEnd
+        }
+    }
     $rawSpan = $Text.Substring($start, $end - $start)
     $span = $rawSpan.TrimEnd("`r", "`n")
     $end -= ($rawSpan.Length - $span.Length)

@@ -99,6 +99,15 @@ test('TOML validator accepts complete TOML syntax and rejects bounded hostile in
     assert.equal(result.stderr.includes('secret-sentinel'), false);
     assert.equal(result.stderr.toLowerCase().includes('stack'), false);
   }
+  for (const input of [
+    '[mcp_servers.codex-graft]\ncommand = "node"\nFOREIGN = "x"',
+    '[mcp_servers."codex-graft".env.foreign]\nvalue = "x"',
+  ]) {
+    const result = runValidator(input);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^Invalid TOML configuration\r?\n$/);
+  }
 });
 
 test('Windows PowerShell 5.1 invokes the TOML child wrapper without ArgumentList', () => {
