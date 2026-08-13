@@ -108,9 +108,30 @@
 4. Review plan coverage line by line; dispatch an independent whole-branch reviewer; fix every critical/important finding and rerun affected verification plus the full gate.
 5. Commit as `docs: publish Codex product operations guide`.
 
+---
+
+### Task 8: Move Codex graph artifacts to an external per-repository cache
+
+**Files:** new `src/context/external-cache.ts`, `test/external-cache.test.ts`; modify `src/context/node-file.ts`, `src/mcp/server.ts`, `.mcp.json`, `scripts/validate-codex-package.mjs`, `test/plugin.test.ts`, `test/codex-package-validator.test.ts`, `test/mcp-server.test.ts`, `skills/codex-graft/SKILL.md`, `README.md`, `docs/CODEX_APP.md`, `docs/ARCHITECTURE.md`, `docs/THREAT_MODEL.md`, `docs/WINDOWS_UPDATES.md`, and `test/product-docs.test.ts`.
+
+**Interfaces:**
+
+- `resolveExternalCacheRoot(options?: ExternalCacheOptions): string` consumes `CODEX_GRAFT_CACHE_ROOT`, platform cache variables, and a home directory; it returns one validated absolute local cache root or throws a bounded configuration error.
+- `externalContextDirFor(repositoryRoot: string, options?: ExternalCacheOptions): string` returns `<cache-root>/<64-lowercase-hex>` using a domain-separated SHA-256 over the normalized absolute repository path.
+- `contextDirFor(root, override)` preserves explicit `override`; when `CODEX_GRAFT_CACHE_ROOT` is present it uses `externalContextDirFor`; otherwise standalone CLI compatibility remains `<repo>/graft`.
+- `startMcpServer` supplies `externalContextDirFor(root)` whenever no explicit graph-directory override exists, so negotiated roots, `GRAFT_ROOT`, and explicit MCP repository roots use the same external policy.
+
+1. Add RED tests with literal expected properties: deterministic 64-hex namespaces, Windows path case normalization, repository isolation, explicit `--dir` precedence, D-drive cache selection, LocalAppData/XDG fallbacks, and rejection of relative, URI, UNC/device, control-character, in-repository, and symlink namespace inputs.
+2. Add a real stdio RED test that calls an MCP tool for a temporary repository with an isolated external root, then proves a graph exists only under the computed namespace and `<repo>/graft` was not created. Confirm `node --import tsx --test test/external-cache.test.ts test/mcp-server.test.ts test/plugin.test.ts test/codex-package-validator.test.ts` fails because the resolver and forwarded variable are absent.
+3. Implement `src/context/external-cache.ts` with no new dependency. Validate environment input at the boundary, use platform-specific path semantics, use `sha256("codex-graft-cache-v1\\0" + normalizedRoot)`, and create no files during resolution. Update `contextDirFor` and the MCP dispatch so explicit overrides win and invalid cache configuration becomes the existing receipt-bearing soft error for Codex tools.
+4. Update `.mcp.json` to forward exactly `GRAFT_ROOT` and `CODEX_GRAFT_CACHE_ROOT`; update the dependency-free release validator and package/plugin tests. Do not add hooks, network calls, telemetry, automatic cache migration, or deletion.
+5. Replace the documented in-repository limitation with the external-cache contract, the approved Windows command `[Environment]::SetEnvironmentVariable('CODEX_GRAFT_CACHE_ROOT', 'D:\CodexGraft\graphs', 'User')`, restart requirement, privacy warning, and explicit cleanup/migration boundaries.
+6. Run focused tests, TypeScript no-emit, build, full suite, audit, plugin/skill/package validators, package dry run, and a clean `npm ci --ignore-scripts` Windows checkout. Configure `D:\CodexGraft\graphs` only after code verification, apply a current-user Windows ACL, and smoke-test a temporary repository without copying real project secrets into the cache.
+7. Dispatch an independent security/API review; fix every Critical/Important finding and repeat affected gates. Commit as `feat(cache): isolate Codex graphs on external storage`.
+
 ## Plan self-review
 
 - Every approved surface is mapped to a task: identity, plugin, skill, safety policy, receipts, context/impact, Windows lifecycle, upstream sync, release, documentation, and review.
 - Product code and test type names are consistent across tasks.
 - All steps name exact files, commands, and acceptance behavior; no placeholder remains.
-- External mutations (repository rename, branch protection, npm trusted publisher, scheduled task creation, release, merge) remain outside implementation and require their own execution/approval boundary.
+- External mutations (repository rename, branch protection, npm trusted publisher, scheduled task creation, release, merge) remain outside implementation and require their own execution/approval boundary. The user explicitly authorized the current-user cache root `D:\CodexGraft\graphs` on 2026-08-13; this does not authorize any other persistent source-derived-data destination.

@@ -47,6 +47,12 @@ The repository root is a universal Codex plugin:
 
 The plugin does not enable hooks. The MCP server is the only runtime integration in the first release.
 
+#### External graph cache
+
+The Codex MCP path stores source-derived graph artifacts outside the target repository. An explicit standalone `--dir` remains authoritative. Otherwise `CODEX_GRAFT_CACHE_ROOT` selects an absolute local cache root; for this installation the approved value is `D:\CodexGraft\graphs`. When the variable is absent, the MCP adapter falls back to `%LOCALAPPDATA%\CodexGraft\graphs` on Windows or `$XDG_CACHE_HOME/codex-graft/graphs` (then `$HOME/.cache/codex-graft/graphs`) on Unix. The compatible standalone CLI keeps its historical `<repo>/graft` default unless the environment variable is explicitly set.
+
+Each repository receives a directory named by a domain-separated SHA-256 of its normalized absolute repository path. Directory names never contain the repository name or raw path. Relative paths, URI forms, UNC/device paths, control characters, a cache root inside the repository, and a reparse/symlink repository namespace fail closed. External namespace directories are private to the current user where the platform exposes POSIX modes. Existing `<repo>/graft` caches are neither migrated nor deleted automatically; the first external use rebuilds from the admission-filtered source set.
+
 ### 3. Codex-native context and impact API
 
 Two additive MCP tools compose existing primitives:
@@ -90,6 +96,7 @@ Controls:
 - Install dependencies initially with scripts disabled; approve only required native build scripts.
 - Refuse malformed configuration/state instead of replacing it.
 - Never store tokens in updater state or receipts.
+- Treat the external graph cache as source-derived sensitive data: validate its root, isolate repositories by SHA-256 namespace, and never store admitted hard-secret paths.
 - Never auto-merge, auto-tag, or auto-publish upstream sync results.
 
 ## Compatibility and versioning
@@ -107,4 +114,5 @@ The first release is acceptable only when:
 - risk classification fails closed and the sync workflow cannot merge or publish;
 - `npm audit` has no unmitigated reachable high/critical finding;
 - generated package contents include every file required by the plugin/MCP path;
+- an MCP call with `CODEX_GRAFT_CACHE_ROOT=D:\CodexGraft\graphs` writes only below the expected SHA-256 namespace and leaves `<repo>/graft` untouched;
 - an independent final review finds no open critical or important issue.
