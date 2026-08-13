@@ -77,6 +77,12 @@ git commit -m "feat(codex): add stable Windows MCP launcher" -m "Release-Note-RU
 
 ### Task 2: Check-first project configurator
 
+**Recovery amendment:** Task 2 is complete only after the separately approved
+[`2026-08-13-codex-app-toml-recovery.md`](2026-08-13-codex-app-toml-recovery.md)
+passes its TDD, package, and independent-review gates. That recovery plan
+supersedes the hand-written TOML validation detail below; the parser validates
+only and never serializes the user's complete configuration.
+
 **Files:**
 - Create: `scripts/windows/CodexGraft.Project.psm1`
 - Create: `scripts/windows/Configure-CodexGraftProject.ps1`
