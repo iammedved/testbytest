@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 const script = join(process.cwd(), 'scripts', 'windows', 'Start-CodexGraftMcp.ps1');
+const configurator = join(process.cwd(), 'scripts', 'windows', 'Configure-CodexGraftProject.ps1');
 const powershell = 'powershell.exe';
 
 function fixture(version: string, evidence: string): string {
@@ -164,3 +165,68 @@ function fixtureIn(root: string, version: string): void {
   writeFileSync(join(root, version, 'package.json'), JSON.stringify({ name: '@iammedved/codex-graft', version }));
   writeFileSync(join(root, version, 'dist', 'cli.js'), '');
 }
+
+function runConfigurator(args: string[], roots: { repository: string; cache: string; bridge: string }) {
+  const result = spawnSync(powershell, [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', configurator,
+    '-RepositoryRoot', roots.repository, '-CacheRoot', roots.cache, '-BridgeRoot', roots.bridge,
+    '-AllowTestPaths', ...args,
+  ], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr || result.stdout);
+  return JSON.parse(result.stdout);
+}
+
+test('configurator check and WhatIf leave absent config and bridge absent', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-check-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  const config = join(roots.repository, '.codex', 'config.toml');
+
+  const check = runConfigurator([], roots);
+  assert.equal(check.action, 'check');
+  assert.equal(existsSync(config), false);
+  assert.equal(existsSync(roots.bridge), false);
+
+  const whatIf = runConfigurator(['-Apply', '-WhatIf'], roots);
+  assert.equal(whatIf.action, 'whatif');
+  assert.equal(existsSync(config), false);
+  assert.equal(existsSync(roots.bridge), false);
+});
+
+test('configurator Apply installs one owned block and preserves unrelated TOML idempotently', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-apply-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  const config = join(roots.repository, '.codex', 'config.toml');
+  const unrelated = 'model = "gpt-5.6"\n\n[mcp_servers.other]\ncommand = "other.exe"\n';
+  writeFileSync(config, unrelated);
+
+  const first = runConfigurator(['-Apply'], roots);
+  assert.equal(first.action, 'apply');
+  assert.equal(first.bridgeInstalled, true);
+  assert.equal(first.configMatches, true);
+  const once = readFileSync(config, 'utf8');
+  assert.equal(once.includes(unrelated), true);
+  assert.equal((once.match(/\[mcp_servers\.codex-graft\]/g) ?? []).length, 1);
+  assert.equal(once.includes('GRAFT_ROOT'), false);
+  assert.equal(once.includes('0.1.0'), false);
+  assert.equal(existsSync(join(roots.bridge, 'Start-CodexGraftMcp.ps1')), true);
+
+  runConfigurator(['-Apply'], roots);
+  assert.equal(readFileSync(config, 'utf8'), once);
+});
+
+test('configurator fails closed on unowned bridge content and duplicate managed sections', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-graft-config-reject-'));
+  const roots = { repository: join(root, 'repository'), cache: join(root, 'graphs'), bridge: join(root, 'bridge') };
+  mkdirSync(roots.repository, { recursive: true });
+  mkdirSync(roots.cache, { recursive: true });
+  mkdirSync(roots.bridge, { recursive: true });
+  writeFileSync(join(roots.bridge, 'foreign.txt'), 'foreign');
+  assert.throws(() => runConfigurator(['-Apply'], roots), /unowned/i);
+  mkdirSync(join(roots.repository, '.codex'), { recursive: true });
+  writeFileSync(join(roots.repository, '.codex', 'config.toml'), '# codex-graft:begin\n[mcp_servers.codex-graft]\n# codex-graft:end\n# codex-graft:begin\n[mcp_servers.codex-graft]\n# codex-graft:end\n');
+  assert.throws(() => runConfigurator([], roots), /duplicate/i);
+});
