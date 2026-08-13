@@ -29,7 +29,7 @@ Added `test/plugin.test.ts` and `test/skill-contract.test.ts` before customizing
 
 ## Validator environment
 
-The shell has neither `python` nor `py` on `PATH`. Validators passed with `C:\Users\Krony\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe` and `PYTHONPATH=.superpowers/sdd/2026-08-12-codex-graft-product/validator-python` (PyYAML 6.0.3). No global installation or validator modification occurred.
+The shell has neither `python` nor `py` on `PATH`. Validators passed with the configured Codex runtime Python and `PYTHONPATH=.superpowers/sdd/2026-08-12-codex-graft-product/validator-python` (PyYAML 6.0.3). No global installation or validator modification occurred.
 
 ## Risks and boundaries
 

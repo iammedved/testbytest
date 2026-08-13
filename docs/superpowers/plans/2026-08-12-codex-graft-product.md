@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Base branch is `main` at `fecbd71425347eee188137385b7d106e2bfd634a`; implementation branch is `codex/codex-graft-product` in `D:\CRM\.codex-worktrees\codex-graft`.
+- Base branch is `main` at `fecbd71425347eee188137385b7d106e2bfd634a`; implementation branch is `codex/codex-graft-product` in its dedicated worktree.
 - Do not modify the selected target repository.
 - Follow strict RED → GREEN → REFACTOR for behavioral changes. Configuration scaffolds may be generated first, but their contracts need tests before customization.
 - Preserve the existing `graft` binary and the six upstream MCP tool names/aliases.

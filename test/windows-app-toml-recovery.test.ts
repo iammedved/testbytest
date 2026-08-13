@@ -9,6 +9,9 @@ const root = resolve('.');
 const modulePath = join(root, 'scripts', 'windows', 'CodexGraft.Project.psm1');
 const configurator = join(root, 'scripts', 'windows', 'Configure-CodexGraftProject.ps1');
 const packagedValidator = join(root, 'scripts', 'windows', 'validate-codex-toml.mjs');
+// Windows reports process creation in millisecond resolution.  250 ms admits
+// scheduler jitter while rejecting a recycled PID whose identity moved by 1 s.
+const processStartToleranceMs = 250;
 
 function runValidator(input: string) {
   return spawnSync(process.execPath, ['scripts/windows/validate-codex-toml.mjs'], {
@@ -39,9 +42,25 @@ function assertGenericFailure(shell: string, validator: string, text: string, ti
 function assertPidTerminated(pidPath: string, helperPath: string): void {
   assert.equal(existsSync(pidPath), true, 'helper must record its PID');
   const identity = JSON.parse(readFileSync(pidPath, 'utf8')) as { pid: number; startedAtMs: number };
-  const command = `try{$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${identity.pid}' -ErrorAction Stop}catch{exit 2};$expected=${psQuote(helperPath)};if($p){if([string]::IsNullOrEmpty($p.CommandLine)){exit 3};if($p.CommandLine.IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -ge 0){exit 1}}`;
+  const command = `try{$p=Get-Process -Id ${identity.pid} -ErrorAction Stop;$actual=([DateTimeOffset]$p.StartTime).ToUniversalTime().ToUnixTimeMilliseconds();if([Math]::Abs($actual-${identity.startedAtMs}) -le ${processStartToleranceMs}){exit 1}}catch{exit 0}`;
   const result = runPowerShell('powershell.exe', command);
   assert.equal(result.status, 0, `helper identity ${identity.pid}/${identity.startedAtMs} survived wrapper cleanup`);
+}
+
+function currentProcessStartedAtMs(): number {
+  const result = runPowerShell('powershell.exe', `$p=Get-Process -Id ${process.pid} -ErrorAction Stop;[Console]::Out.Write(([DateTimeOffset]$p.StartTime).ToUniversalTime().ToUnixTimeMilliseconds())`);
+  assert.equal(result.status, 0, result.stderr);
+  const startedAtMs = Number(result.stdout);
+  assert.ok(Number.isSafeInteger(startedAtMs), `invalid current process creation time: ${result.stdout}`);
+  return startedAtMs;
+}
+
+async function waitForFile(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (existsSync(path)) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${path}`);
 }
 
 function writeHelper(rootPath: string, name: string, body: string): string {
@@ -123,17 +142,18 @@ test('state span excludes following comments', () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('PID cleanup evidence distinguishes a reused PID from the original helper identity', () => {
+test('PID cleanup evidence distinguishes a reused PID from the original helper identity', async () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'codex-graft-pid-identity-'));
   try {
     const pidPath = join(sandbox, 'pid.json');
-    writeFileSync(pidPath, JSON.stringify({ pid: process.pid, startedAtMs: 0 }));
+    writeFileSync(pidPath, JSON.stringify({ pid: process.pid, startedAtMs: currentProcessStartedAtMs() + 1_000 }));
     assertPidTerminated(pidPath, join(sandbox, 'different-helper.mjs'));
-    const helper = writeHelper(sandbox, 'live-helper.mjs', 'setInterval(()=>{},1000);');
+    const livePidPath = join(sandbox, 'live.pid.json');
+    const helper = writeHelper(sandbox, 'live-helper.mjs', `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(livePidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()-process.uptime()*1000}));setInterval(()=>{},1000);`);
     const child = spawn(process.execPath, [helper], { stdio: 'ignore' });
     try {
-      writeFileSync(pidPath, JSON.stringify({ pid: child.pid, startedAtMs: Date.now() }));
-      assert.throws(() => assertPidTerminated(pidPath, helper), /survived wrapper cleanup/);
+      await waitForFile(livePidPath);
+      assert.throws(() => assertPidTerminated(livePidPath, helper), /survived wrapper cleanup/);
     } finally { child.kill(); }
   } finally { rmSync(sandbox, { recursive: true, force: true }); }
 });
@@ -144,8 +164,8 @@ test('wrapper terminates non-reading and overflowing OS-temp helpers in both Pow
     for (const helperKind of ['hang', 'flood'] as const) {
       const pidPath = join(sandbox, `${helperKind}.pid`);
       const body = helperKind === 'hang'
-        ? `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()}));setInterval(()=>{},1000);`
-        : `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()}));process.stdout.write('x'.repeat(65));setInterval(()=>{},1000);`;
+        ? `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()-process.uptime()*1000}));setInterval(()=>{},1000);`
+        : `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(pidPath)},JSON.stringify({pid:process.pid,startedAtMs:Date.now()-process.uptime()*1000}));process.stdout.write('x'.repeat(65));setInterval(()=>{},1000);`;
       const helper = writeHelper(sandbox, `${helperKind}.mjs`, body);
       for (const shell of ['powershell.exe', 'pwsh.exe']) {
         const command = `Import-Module ${psQuote(modulePath)} -Force; $text=('x' * 1048576); try { Invoke-CodexGraftTomlValidation -Text $text -ValidatorPath ${psQuote(helper)} -TimeoutMilliseconds 200; [Console]::Out.Write('NO_THROW') } catch { [Console]::Out.Write($_.Exception.Message) }`;
